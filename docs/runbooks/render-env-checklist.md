@@ -86,7 +86,7 @@ a demo number is on `ADMIN_PHONE_ALLOWLIST`.
 | `PAYSTACK_BASE_URL` | `https://api.paystack.co` | |
 | `ADMIN_PASSKEY_RP_ID`, `ADMIN_PASSKEY_ORIGINS` | `campusride-admin.onrender.com` | Change only if the admin site moves address (passkeys must then be added again) |
 | `ADMIN_OTP_FALLBACK` | off | `on` lets an admin with a passkey also sign in with a texted code: recovery only |
-| `ADMIN_ACCESS_TOKEN_MINUTES`, `ADMIN_IDLE_MINUTES`, `ADMIN_SESSION_MAX_HOURS` | 10, 60, 12 | Admin session lengths |
+| `ADMIN_ACCESS_TOKEN_MINUTES`, `ADMIN_SESSION_DAYS`, `PORTAL_SESSION_DAYS` | 10, 30, 30 | Session lengths (days from the last use). `ADMIN_IDLE_MINUTES` / `ADMIN_SESSION_MAX_HOURS` are no longer read: delete them |
 | `RIDE_AUTO_COMPLETE_HOURS` | `3` | A ride still in progress after this is completed |
 | `TRACKING_LINK_TTL_HOURS` | `24` | How long an SOS link works after the ride |
 | `ACCOUNT_DELETION_RETENTION_DAYS` | `90` | Matches the Privacy Policy; don't change without updating it |

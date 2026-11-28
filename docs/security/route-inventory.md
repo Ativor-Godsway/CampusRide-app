@@ -164,7 +164,8 @@ Two keys, both needed: the account's role is ADMIN in the database **and**
 its phone is on `ADMIN_PHONE_ALLOWLIST` (set on Render). Anyone else gets 403,
 riders and unlisted admins alike. Every change writes an `AdminAuditLog` row
 in the same transaction. Admin sessions are short: a 10-minute access token
-renewed while in use, ended by an idle hour or 12 hours after signing in.
+renewed while in use, ended after 30 days unused (`ADMIN_SESSION_DAYS`), on
+sign-out, or by "Sign out everywhere" (which also stops its access tokens at once).
 See [admin-and-secrets.md](admin-and-secrets.md).
 
 | Route | Login | Roles | Ownership rule | Rate limit |
@@ -259,8 +260,8 @@ Portal users (the finance person, role FINANCE; the investor, role INVESTOR)
 are not accounts in the apps: they are `PortalUser` rows created by an admin,
 signing in with a phone number and a password. Their session token
 (`crp_…`, stored only as a SHA-256) is checked against the database on every
-request and ends after `PORTAL_IDLE_MINUTES` (30) without activity,
-`PORTAL_SESSION_MAX_HOURS` (12) after signing in, on sign-out, or when an
+request. It lasts `PORTAL_SESSION_DAYS` (30) from its last use (each request
+renews it), and ends at once on sign-out, "Sign out everywhere", or when an
 admin resets the password or turns the account off. It opens no rider,
 driver or admin route (401 there). "Staff" routes take a portal session or
 an admin's access token; the roles listed are enforced by
@@ -271,7 +272,6 @@ or wrong), sign-out, page view, file view and entry is in the activity log.
 |---|---|---|---|---|
 | `POST /portal/auth/login` | No | — | Phone + password; the same answer for a wrong number or a wrong password (one scrypt check either way). A turned-off account is refused. Every attempt is logged. | per number: 8 / 15 min; per IP: 40 / 15 min; IP backstop |
 | `POST /portal/auth/logout` | Yes | FINANCE, INVESTOR | Ends the caller's own session. | account default |
-| `POST /portal/auth/keepalive` | Yes | FINANCE, INVESTOR | Restarts the caller's own idle clock. | account default |
 | `GET /portal/me` | Yes | FINANCE, INVESTOR | The caller's own name and role. | account default |
 | `GET /finance/summary` | Yes | ADMIN, FINANCE, INVESTOR | Balances per account, totals for a range, open mismatches. No personal data about riders or drivers. | account default |
 | `GET /finance/entries` | Yes | ADMIN, FINANCE, INVESTOR | Entries with their balance checks and file names (never file bytes). | account default |
@@ -289,6 +289,8 @@ or wrong), sign-out, page view, file view and entry is in the activity log.
 | `POST /admin/portal-users/:id/password` | Yes | ADMIN | Sets a new password and ends all their sessions. Logged. | account default; plus 60 changes / 15 min |
 | `POST /admin/portal-users/:id/disable` | Yes | ADMIN | Turns the account off and ends all its sessions. Logged. | account default; plus 60 changes / 15 min |
 | `POST /admin/portal-users/:id/enable` | Yes | ADMIN | Turns it back on. Logged. | account default; plus 60 changes / 15 min |
+| `POST /admin/portal-users/:id/sign-out` | Yes | ADMIN | "Sign out everywhere": ends every session of that portal user at once. Logged. | account default; plus 60 changes / 15 min |
+| `POST /admin/me/sign-out-everywhere` | Yes | ADMIN | Ends every session of the caller's own admin account, this browser included; their access tokens stop working at once. Logged. | account default; plus 60 changes / 15 min |
 | `POST /admin/finance/accounts` | Yes | ADMIN | Adds a finance account (its opening balance is an entry). Logged. | account default; plus 60 changes / 15 min |
 | `GET /admin/finance/alerts` | Yes | ADMIN | Who gets the finance alert texts, with their numbers. | account default |
 | `PUT /admin/finance/alerts` | Yes | ADMIN | Changes who gets them. Logged. | account default; plus 60 changes / 15 min |

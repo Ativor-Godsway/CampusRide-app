@@ -1571,16 +1571,16 @@ model PortalUser {
 }
 
 /// One sign-in of a portal user. The browser holds a random token; only its
-/// SHA-256 is stored. It ends after PORTAL_IDLE_MINUTES without activity,
-/// PORTAL_SESSION_MAX_HOURS after signing in, on sign-out, or when an admin
-/// resets the password or disables the account.
+/// SHA-256 is stored. It lasts PORTAL_SESSION_DAYS (30) from its last use
+/// (each use moves `expiresAt` ahead), and ends at once on sign-out, "Sign
+/// out everywhere", a password reset or the account being turned off.
 model PortalSession {
   id           String    @id @default(cuid())
   portalUserId String
   tokenHash    String    @unique @db.VarChar(64)
   createdAt    DateTime  @default(now())
   lastActiveAt DateTime
-  /// The hard end, whatever the activity.
+  /// When it ends if not used again (moved ahead on each use).
   expiresAt    DateTime
   revokedAt    DateTime?
   ip           String?   @db.VarChar(64)

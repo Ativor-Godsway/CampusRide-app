@@ -40,6 +40,7 @@ import { PricesCard } from "../screens/PricesCard";
 import { FarPricingCard } from "../screens/FarPricingCard";
 import { PasskeysCard } from "../screens/PasskeysCard";
 import { PortalUsersCard } from "../screens/PortalUsersCard";
+import { MySessionsCard } from "../screens/MySessionsCard";
 import { FinanceAlertsCard } from "../screens/FinanceAlertsCard";
 import { ServiceHoursCard, todayHoursLine, weekLine } from "../screens/ServiceHoursCard";
 import { InvestorSwitch, Page, Section } from "../shell/Page";
@@ -478,6 +479,11 @@ export function SettingsPage() {
                 <p className="section-help">{def.help}</p>
                 <AdminAccounts readOnly={ro} />
               </Section>
+              {ro ? null : (
+                <Collapsible id="settings.my-sessions" title="Your sessions" hint="Signed in for 30 days after you last use the site. Sign out everywhere if a device is lost.">
+                  <MySessionsCard />
+                </Collapsible>
+              )}
               <fieldset className="read-only" disabled={ro}>
                 <Collapsible id="settings.passkeys" title="Passkeys" hint="Sign in to this site with Face ID or Touch ID instead of a phone code.">
                   <PasskeysCard />

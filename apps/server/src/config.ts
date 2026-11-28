@@ -105,25 +105,24 @@ export const config = {
   adminPhoneAllowlist: parsePhoneList(process.env.ADMIN_PHONE_ALLOWLIST),
   /**
    * Admin sessions (services/auth/authService.ts): the admin site holds a
-   * 10-minute access token, renewed while it's in use (the site renews in
-   * the background while someone is clicking or typing); an hour without
-   * activity signs it out, and nothing lasts past 12 hours from the login.
-   * Rider and driver sessions are unchanged.
+   * 10-minute access token, renewed with a single-use refresh token. Each
+   * renewal (each use of the site) keeps the session for another
+   * ADMIN_SESSION_DAYS (30): it ends only after that long unused, on
+   * sign-out, "Sign out everywhere", or when the number leaves the
+   * allowlist. Rider and driver sessions are unchanged.
    */
   adminSession: {
     accessTokenMinutes: Math.min(60, positive("ADMIN_ACCESS_TOKEN_MINUTES", 10)),
-    idleMinutes: Math.min(240, positive("ADMIN_IDLE_MINUTES", 60)),
-    maxHours: Math.min(24, positive("ADMIN_SESSION_MAX_HOURS", 12)),
+    days: Math.min(90, positive("ADMIN_SESSION_DAYS", 30)),
   },
   /**
    * Finance and investor portal sessions (services/portal/sessions.ts): a
-   * phone + password sign-in that ends after PORTAL_IDLE_MINUTES without
-   * activity (the site reports activity while someone clicks or types) and
-   * PORTAL_SESSION_MAX_HOURS after signing in, whatever happens.
+   * phone + password sign-in that stays for PORTAL_SESSION_DAYS (30) after
+   * it was last used, renewed on every use. Sign-out, "Sign out everywhere",
+   * a password reset or turning the account off end it at once.
    */
   portalSession: {
-    idleMinutes: Math.min(240, positive("PORTAL_IDLE_MINUTES", 30)),
-    maxHours: Math.min(24, positive("PORTAL_SESSION_MAX_HOURS", 12)),
+    days: Math.min(90, positive("PORTAL_SESSION_DAYS", 30)),
   },
   /**
    * The admin site's address, for the "Details:" link in finance alert texts

@@ -74,8 +74,8 @@ export class ApiError extends Error {
 }
 
 /**
- * Admin sessions (10-minute access tokens, renewed while in use; an idle
- * hour or 12 hours in total end them — decided by the server). The signed-in
+ * Admin sessions (10-minute access tokens, renewed with the refresh token;
+ * the session lasts 30 days from its last use — decided by the server). The signed-in
  * session registers these so a request that meets an expired access token
  * renews it once and retries, and a session the server won't renew signs the
  * site out.
@@ -83,7 +83,8 @@ export class ApiError extends Error {
 export interface SessionHooks {
   /** The tokens as stored now: another tab of the site may have renewed them. */
   current: () => { accessToken: string; refreshToken: string | null } | null;
-  onRenewed: (tokens: { accessToken: string; refreshToken: string }) => void;
+  /** The new tokens, and the session's new end (30 days from now). */
+  onRenewed: (tokens: { accessToken: string; refreshToken: string; sessionExpiresAt?: string }) => void;
   onEnded: (message: string) => void;
 }
 
@@ -119,7 +120,7 @@ function renewAccessToken(): Promise<string | null> {
     if (!now?.refreshToken) return null;
     if (now.refreshToken !== startedWith) return now.accessToken;
     try {
-      const tokens = await request<{ accessToken: string; refreshToken: string }>("/auth/refresh", {
+      const tokens = await request<{ accessToken: string; refreshToken: string; sessionExpiresAt?: string }>("/auth/refresh", {
         method: "POST",
         body: JSON.stringify({ refreshToken: now.refreshToken }),
       });
@@ -131,8 +132,8 @@ function renewAccessToken(): Promise<string | null> {
       if (err instanceof ApiError && (err.status === 0 || err.status >= 500)) throw err;
       sessionHooks?.onEnded(
         err instanceof ApiError && err.code === "ADMIN_SESSION_ENDED"
-          ? "Your admin session has ended (sessions last at most 12 hours). Please sign in again."
-          : "You were signed out after an hour without activity. Please sign in again.",
+          ? "Your admin session has ended. Please sign in again."
+          : "You were signed out (after 30 days without using the site, or someone signed you out everywhere). Please sign in again.",
       );
       return null;
     }
@@ -144,8 +145,8 @@ function renewAccessToken(): Promise<string | null> {
 
 /**
  * Renews the session now, while someone is using the site (auth.tsx calls it
- * every few minutes of activity), so reading one screen for a long time
- * doesn't run out the server's idle hour. Never throws.
+ * every few minutes of activity), so the access token is always fresh and
+ * the 30 days count from the last use. Never throws.
  */
 export async function keepSessionAlive(): Promise<void> {
   await renewAccessToken().catch(() => null);
@@ -178,7 +179,7 @@ async function request<T>(path: string, init: RequestInit = {}, token?: string, 
 
   // A portal session (finance, investor) isn't renewed: once the server ends it, sign out.
   if (res.status === 401 && token?.startsWith("crp_")) {
-    sessionHooks?.onEnded("Your session has ended (after 30 minutes without activity, or 12 hours in all). Please sign in again.");
+    sessionHooks?.onEnded("You were signed out (after 30 days without using the site, or the admin signed you out). Please sign in again.");
   } else if (res.status === 401 && token && !retried) {
     const renewed = await renewAccessToken();
     if (renewed) return request<T>(path, init, renewed, true);
@@ -1571,7 +1572,8 @@ export interface PortalLoginResult {
   token: string;
   user: { id: string; name: string; role: PortalRole };
   sessionExpiresAt: string;
-  idleMinutes: number;
+  /** How long the session lasts after its last use (30). */
+  sessionDays: number;
 }
 
 /** Phone + password sign-in for the finance person and the investor. */
@@ -1582,11 +1584,6 @@ export function portalLogin(phone: string, password: string): Promise<PortalLogi
 /** Ends the portal session. Best effort. */
 export function portalLogout(token: string): Promise<unknown> {
   return request("/portal/auth/logout", { method: "POST", body: "{}" }, token).catch(() => undefined);
-}
-
-/** "Still here": restarts the server's idle clock. */
-export function portalKeepAlive(token: string): Promise<unknown> {
-  return request("/portal/auth/keepalive", { method: "POST", body: "{}" }, token);
 }
 
 /** The page someone opened, for the activity log. Never throws. */
@@ -1604,6 +1601,8 @@ export interface PortalUserRow {
   createdAt: string;
   passwordSetAt: string;
   lastSignInAt: string | null;
+  /** Browsers signed in now. */
+  activeSessions: number;
 }
 
 export const getPortalUsers = (token: string) => get<{ users: PortalUserRow[] }>(token, "/admin/portal-users");
@@ -1611,6 +1610,11 @@ export const createPortalUser = (token: string, input: { name: string; phone: st
   post<{ user: PortalUserRow }>(token, "/admin/portal-users", input);
 export const setPortalPassword = (token: string, id: string, password: string) =>
   post<{ user: PortalUserRow }>(token, `/admin/portal-users/${encodeURIComponent(id)}/password`, { password });
+/** Ends every session of a portal user at once (they can sign in again). */
+export const signOutPortalUserEverywhere = (token: string, id: string) =>
+  post<{ ended: number }>(token, `/admin/portal-users/${encodeURIComponent(id)}/sign-out`, {});
+/** Ends every session of the signed-in admin's own account, this browser too. */
+export const signOutMeEverywhere = (token: string) => post<{ ended: number }>(token, "/admin/me/sign-out-everywhere", {});
 export const setPortalUserActive = (token: string, id: string, active: boolean) =>
   post<{ user: PortalUserRow }>(token, `/admin/portal-users/${encodeURIComponent(id)}/${active ? "enable" : "disable"}`, {});
 

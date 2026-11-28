@@ -5,14 +5,12 @@ import { adminOnly, requireAdmin, requireAuth } from "../middleware/auth";
 import { staffOnly } from "../middleware/staff";
 import { object, oneOf, text } from "../http/schemas";
 import { ACTIVITY_KINDS, recordActivity, type ActivityKind } from "../services/activity/log";
-import { touchPortalSession } from "../services/portal/sessions";
 
 /**
  * The activity log (admin site → Activity log, admins only), and the page
  * views the site reports for it.
  *
- *   POST /activity/page-view   the site opened a page (admins and portal users);
- *                              for a portal user it also counts as activity
+ *   POST /activity/page-view   the site opened a page (admins and portal users)
  *   GET  /admin/activity       the log, newest first, by person, date range and kind
  *
  * installAdminActionLog adds a row for every change an admin makes on an
@@ -44,7 +42,7 @@ const startedAt = new WeakMap<FastifyRequest, Date>();
  */
 export function installAdminActionLog(app: FastifyInstance, prisma: PrismaClient): void {
   // These routes always write their own, more specific rows.
-  const own = ["/admin/portal-users", "/admin/finance"];
+  const own = ["/admin/portal-users", "/admin/finance", "/admin/me/"];
   app.addHook("onRequest", async (request) => {
     if (request.method !== "GET" && request.url.startsWith("/admin")) startedAt.set(request, new Date());
   });
@@ -70,7 +68,6 @@ export function registerActivityRoutes(app: FastifyInstance, prisma: PrismaClien
     // Only the path: a query string can hold a search for a phone number.
     const clean = path.split(/[?#]/)[0]!.slice(0, 120) || "/";
     const staff = request.staff!;
-    if (staff.sessionId) await touchPortalSession(prisma, staff.sessionId);
     await recordActivity(prisma, request, { actor: staff.id, action: "page.view", target: clean });
     return reply.code(204).send();
   });

@@ -38,6 +38,8 @@ const LABELS: Record<string, string> = {
   "portal_user.password": "Set a portal user's password",
   "portal_user.disable": "Turned a portal user off",
   "portal_user.enable": "Turned a portal user on",
+  "portal_user.sign_out": "Signed a portal user out everywhere",
+  "admin.sign_out_everywhere": "Signed out everywhere",
   "admin.request": "Changed something",
 };
 
@@ -46,8 +48,7 @@ const REASONS: Record<string, string> = {
   no_account: "no such account",
   disabled: "account turned off",
   rate_limited: "too many tries",
-  idle: "no activity",
-  max_length: "12-hour limit",
+  expired: "30 days unused",
   bad_code: "wrong code",
   code_expired: "code expired",
 };

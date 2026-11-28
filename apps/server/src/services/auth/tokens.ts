@@ -7,6 +7,13 @@ import { InvalidVerificationTokenError } from "./errors";
 export interface AccessTokenPayload {
   userId: string;
   role: UserRole;
+  /**
+   * Admin tokens only: the login (refresh-token family) it belongs to.
+   * requireAuth refuses it as soon as that login has no live refresh token
+   * (signed out, "Sign out everywhere", unused for 30 days), so ending an
+   * admin session takes effect at once, not when the 10-minute token runs out.
+   */
+  sid?: string;
 }
 
 export interface VerificationTokenPayload {
@@ -38,7 +45,7 @@ const USER_ROLES: readonly UserRole[] = ["RIDER", "DRIVER", "ADMIN"];
  * their hard maximum).
  */
 export function signAccessToken(payload: AccessTokenPayload, expiresInSeconds?: number): string {
-  return jwt.sign({ userId: payload.userId, role: payload.role, typ: ACCESS_TYP }, config.jwtSecret, {
+  return jwt.sign({ userId: payload.userId, role: payload.role, typ: ACCESS_TYP, ...(payload.sid ? { sid: payload.sid } : {}) }, config.jwtSecret, {
     algorithm: "HS256",
     expiresIn: expiresInSeconds ?? `${TOKEN.ACCESS_TOKEN_TTL_MINUTES}m`,
   });
@@ -82,11 +89,11 @@ export class ExpiredAccessTokenError extends Error {
 
 function accessPayload(decoded: string | jwt.JwtPayload): AccessTokenPayload {
   if (typeof decoded !== "object" || decoded === null) throw new Error("malformed access token");
-  const { userId, role, typ } = decoded as Record<string, unknown>;
+  const { userId, role, typ, sid } = decoded as Record<string, unknown>;
   if (typ !== undefined && typ !== ACCESS_TYP) throw new Error("not an access token");
   if (typeof userId !== "string" || userId.length === 0) throw new Error("access token has no userId");
   if (!USER_ROLES.includes(role as UserRole)) throw new Error("access token has no valid role");
-  return { userId, role: role as UserRole };
+  return typeof sid === "string" && sid.length > 0 ? { userId, role: role as UserRole, sid } : { userId, role: role as UserRole };
 }
 
 /**

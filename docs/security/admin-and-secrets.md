@@ -29,30 +29,34 @@ open or locked admin site. To remove someone: delete their number and save
 Outside production an empty list lets any `ADMIN` account in, so local work
 needs no setup.
 
-## Admin sessions are short
+## Admin sessions
 
 | | Value | Setting |
 |---|---|---|
 | Access token (what each request carries) | 10 minutes, renewed automatically while you use the site | `ADMIN_ACCESS_TOKEN_MINUTES` |
-| Signed out after no activity | 1 hour | `ADMIN_IDLE_MINUTES` |
-| Hard maximum, however active you are | 12 hours from signing in | `ADMIN_SESSION_MAX_HOURS` |
+| Signed out after not using the site | 30 days from the last use (each use renews it) | `ADMIN_SESSION_DAYS` |
 
-There is no long-lived token. The renewal token dies after an hour unused
-and never outlives the 12 hours; it is single-use. While you click or type
-anywhere on the site, it renews in the background (about every 10 minutes),
-so reading one screen for a long time doesn't sign you out; an hour with no
-click or key press in any tab does. Tabs of the same browser share one
-session (stored in that browser's local storage, not a cookie), and only one
-tab renews at a time, so a second tab neither asks you to sign in again nor
-ends the session by reusing the renewal token. Closing the browser doesn't
-end it by itself: the hour without activity, the 12 hours, or Sign out do.
-A stolen admin token is useless within minutes. Rider and driver sessions
-are unchanged.
+You stay signed in on each browser for 30 days after you last use the site;
+there is no daily or hourly limit. The renewal token is single-use and each
+renewal gives it another 30 days. While you click or type, the site renews in
+the background (about every 10 minutes); after a pause, the first request
+renews it. Tabs of the same browser share one session (local storage, not a
+cookie), and only one tab renews at a time.
 
-Why these numbers: 12 hours covers a long working day, so you sign in at most
-once a day while working; an idle hour covers a meeting or lunch left open;
-10 minutes keeps a leaked token short-lived without you noticing the
-renewals.
+The session ends at once on **Sign out**, on **Settings → Admin users → Your
+sessions → Sign out everywhere** (every browser, this one too), or when the
+number is taken off `ADMIN_PHONE_ALLOWLIST`. Each access token names its
+login, and the server checks that login on every request, so a signed-out
+browser is refused immediately, not when its 10-minute token runs out.
+
+The finance and investor portals work the same way: 30 days from the last
+use (`PORTAL_SESSION_DAYS`), ended at once by Sign out, Settings → Portal
+users → Sign out everywhere, a new password, or Turn off. Rider and driver
+sessions are unchanged.
+
+Why: signing in every day was a chore for people who use the site daily, and
+a lost device is now handled by "Sign out everywhere" instead of a short
+timer. ADMIN_IDLE_MINUTES and ADMIN_SESSION_MAX_HOURS are no longer read.
 
 ## Noticing a stranger: "Admin logins"
 

@@ -13,7 +13,8 @@ import { plainIp } from "../../lib/security";
  *   page.view          target: the page path
  *   file.open / file.download   target: the FinanceFile id, reason: its name
  *   finance.entry.create, finance.account.create, finance.alerts.update
- *   portal_user.create / .password / .disable / .enable   target: the PortalUser id
+ *   portal_user.create / .password / .disable / .enable / .sign_out   target: the PortalUser id
+ *   admin.sign_out_everywhere   an admin ended every session of their own account
  *   admin.request      any other change an admin made: reason "POST /admin/…"
  *
  * `actor` is a User.id (admins) or a PortalUser.id; the log outlives both.
@@ -21,7 +22,7 @@ import { plainIp } from "../../lib/security";
  */
 
 export const ACTIVITY_KINDS = {
-  logins: ["admin.login.", "portal.login.", "admin.logout", "portal.logout", "portal.session."],
+  logins: ["admin.login.", "portal.login.", "admin.logout", "portal.logout", "portal.session.", "admin.sign_out_everywhere"],
   pages: ["page.view"],
   files: ["file."],
   finance: ["finance."],

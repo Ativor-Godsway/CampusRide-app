@@ -238,7 +238,6 @@ const ROUTE_ACCESS: Record<string, Access> = {
   // Finance and investor portals (2026-11-30).
   "POST /portal/auth/login": "public",
   "POST /portal/auth/logout": "staff",
-  "POST /portal/auth/keepalive": "staff",
   "GET /portal/me": "staff",
   "GET /finance/summary": "staff",
   "GET /finance/entries": "staff",
@@ -256,6 +255,8 @@ const ROUTE_ACCESS: Record<string, Access> = {
   "POST /admin/portal-users/:id/password": "admin",
   "POST /admin/portal-users/:id/disable": "admin",
   "POST /admin/portal-users/:id/enable": "admin",
+  "POST /admin/portal-users/:id/sign-out": "admin",
+  "POST /admin/me/sign-out-everywhere": "admin",
   "POST /admin/finance/accounts": "admin",
   "GET /admin/finance/alerts": "admin",
   "PUT /admin/finance/alerts": "admin",
@@ -265,7 +266,6 @@ const ROUTE_ACCESS: Record<string, Access> = {
 /** Who may use each "staff" route (anyone else signed in gets 403). */
 const STAFF_ROLES: Record<string, ReadonlyArray<"ADMIN" | "FINANCE" | "INVESTOR">> = {
   "POST /portal/auth/logout": ["FINANCE", "INVESTOR"],
-  "POST /portal/auth/keepalive": ["FINANCE", "INVESTOR"],
   "GET /portal/me": ["FINANCE", "INVESTOR"],
   "GET /finance/summary": ["ADMIN", "FINANCE", "INVESTOR"],
   "GET /finance/entries": ["ADMIN", "FINANCE", "INVESTOR"],

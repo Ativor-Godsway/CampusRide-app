@@ -13,7 +13,6 @@ import { DummyOtpService } from "../services/otp/DummyOtpService";
 import { DummyPaymentService } from "../services/payment/DummyPaymentService";
 import { signAccessToken } from "../services/auth/tokens";
 import { uniqueGhanaPhone } from "../test/testPhone";
-import { config } from "../config";
 import { alertText } from "../services/finance/alerts";
 import type { EntryView } from "../services/finance/entries";
 import { hashPassword, verifyPassword } from "../services/auth/password";
@@ -132,16 +131,45 @@ describe("portal sign-in", () => {
     expect(last).toBe(429);
   });
 
-  it("ends after inactivity, on a password reset, and when turned off", async () => {
-    const isaac = await createPortalUser("INVESTOR", "Isaac Idle");
-    const token = await tokenFor(isaac.phone);
-    expect((await app.inject({ method: "GET", url: "/portal/me", headers: bearer(token) })).statusCode).toBe(200);
-    // Idle: last activity longer ago than the idle limit.
-    await prisma.portalSession.updateMany({ where: { portalUserId: isaac.id }, data: { lastActiveAt: new Date(Date.now() - (config.portalSession.idleMinutes + 1) * 60_000) } });
-    const idle = await app.inject({ method: "GET", url: "/portal/me", headers: bearer(token) });
-    expect(idle.statusCode).toBe(401);
-    expect(idle.json().code).toBe("PORTAL_SESSION_ENDED");
+  it("lasts 30 days from the last use, renewed on each use", async () => {
+    const isaac = await createPortalUser("INVESTOR", "Isaac Slide");
+    const login = await signIn(isaac.phone);
+    const token = login.json().token as string;
+    expect(login.json().sessionDays).toBe(30);
+    const DAY = 24 * 60 * 60_000;
+    const session = () => prisma.portalSession.findFirstOrThrow({ where: { portalUserId: isaac.id } });
+    expect((await session()).expiresAt.getTime() - Date.now()).toBeGreaterThan(30 * DAY - 60_000);
 
+    // Last used 29 days ago, 1 day left: using it now gives another 30 days.
+    await prisma.portalSession.updateMany({ where: { portalUserId: isaac.id }, data: { lastActiveAt: new Date(Date.now() - 29 * DAY), expiresAt: new Date(Date.now() + DAY) } });
+    expect((await app.inject({ method: "GET", url: "/portal/me", headers: bearer(token) })).statusCode).toBe(200);
+    expect((await session()).expiresAt.getTime() - Date.now()).toBeGreaterThan(30 * DAY - 60_000);
+
+    // Unused for more than 30 days: ended, for good.
+    await prisma.portalSession.updateMany({ where: { portalUserId: isaac.id }, data: { lastActiveAt: new Date(Date.now() - 31 * DAY), expiresAt: new Date(Date.now() - DAY) } });
+    const ended = await app.inject({ method: "GET", url: "/portal/me", headers: bearer(token) });
+    expect(ended.statusCode).toBe(401);
+    expect(ended.json()).toMatchObject({ code: "PORTAL_SESSION_ENDED", reason: "expired" });
+    expect((await session()).revokedAt).not.toBeNull();
+  });
+
+  it("Sign out everywhere (by an admin) ends every session of that portal user at once", async () => {
+    const bill = await createPortalUser("FINANCE", "Bill Everywhere");
+    const t1 = await tokenFor(bill.phone);
+    const t2 = await tokenFor(bill.phone);
+    const list = (await app.inject({ method: "GET", url: "/admin/portal-users", headers: adminAuth() })).json().users as Array<{ id: string; activeSessions: number }>;
+    expect(list.find((u) => u.id === bill.id)!.activeSessions).toBe(2);
+    const res = await app.inject({ method: "POST", url: `/admin/portal-users/${bill.id}/sign-out`, headers: adminAuth(), payload: {} });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().ended).toBe(2);
+    for (const t of [t1, t2]) expect((await app.inject({ method: "GET", url: "/portal/me", headers: bearer(t) })).statusCode).toBe(401);
+    // They can sign in again (it's not turning them off).
+    expect((await signIn(bill.phone)).statusCode).toBe(200);
+    expect(await prisma.adminAuditLog.count({ where: { target: bill.id, action: "portal_user.sign_out" } })).toBe(1);
+  });
+
+  it("ends at once on a password reset, and when turned off", async () => {
+    const isaac = await createPortalUser("INVESTOR", "Isaac Reset");
     const second = await tokenFor(isaac.phone);
     await app.inject({ method: "POST", url: `/admin/portal-users/${isaac.id}/password`, headers: adminAuth(), payload: { password: "a brand new password" } });
     expect((await app.inject({ method: "GET", url: "/portal/me", headers: bearer(second) })).statusCode).toBe(401);

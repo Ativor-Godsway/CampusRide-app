@@ -11,7 +11,8 @@ import { RULES } from "../rateLimit/rules";
 import { RateLimitedError, enforce } from "../rateLimit/limiter";
 import { clientIpForLimits, sendRateLimited } from "../rateLimit/reply";
 import { dummyPasswordHash, hashPassword, passwordProblem, PASSWORD_MAX_LENGTH, verifyPassword } from "../services/auth/password";
-import { createPortalSession, revokeAllPortalSessions, revokePortalSession, touchPortalSession } from "../services/portal/sessions";
+import { createPortalSession, liveSessionCounts, revokeAllPortalSessions, revokePortalSession } from "../services/portal/sessions";
+import { signOutEverywhere } from "../services/auth/authService";
 import { recordActivity } from "../services/activity/log";
 import { config } from "../config";
 
@@ -20,9 +21,13 @@ import { config } from "../config";
  *
  * - POST /portal/auth/login   phone + password → a portal session (rate-limited per number and per IP)
  * - POST /portal/auth/logout  ends this session
- * - POST /portal/auth/keepalive   "still here": restarts the idle clock
  * - GET  /portal/me           who is signed in
- * - /admin/portal-users…      admins create them, set or reset passwords, disable and enable them
+ * - /admin/portal-users…      admins create them, set or reset passwords, turn them off and on,
+ *                             and sign them out everywhere
+ * - POST /admin/me/sign-out-everywhere   an admin ends every session of their own account
+ *
+ * Sessions last 30 days from their last use (services/portal/sessions.ts;
+ * admins: services/auth/authService.ts).
  *
  * No self-signup and no self-reset: only an admin gives out a password.
  * Every sign-in (right or wrong), sign-out and change is in the activity log.
@@ -45,6 +50,7 @@ const SCHEMAS = {
   },
   password: { params: idParams, body: object({ password }, ["password"]) },
   toggle: { params: idParams, body: empty },
+  mine: { body: empty },
 };
 
 function userAgent(request: FastifyRequest): string | null {
@@ -60,7 +66,7 @@ export function portalUserRow(u: {
   disabledAt: Date | null;
   createdAt: Date;
   passwordSetAt: Date;
-}, lastSignInAt: Date | null = null) {
+}, lastSignInAt: Date | null = null, activeSessions = 0) {
   return {
     id: u.id,
     name: u.name,
@@ -71,6 +77,8 @@ export function portalUserRow(u: {
     createdAt: u.createdAt.toISOString(),
     passwordSetAt: u.passwordSetAt.toISOString(),
     lastSignInAt: lastSignInAt?.toISOString() ?? null,
+    /** Browsers signed in now. */
+    activeSessions,
   };
 }
 
@@ -118,7 +126,7 @@ export function registerPortalRoutes(app: FastifyInstance, prisma: PrismaClient)
       token: session.token,
       user: { id: user.id, name: user.name, role: user.role },
       sessionExpiresAt: session.expiresAt.toISOString(),
-      idleMinutes: session.idleMinutes,
+      sessionDays: session.days,
     });
   });
 
@@ -130,14 +138,9 @@ export function registerPortalRoutes(app: FastifyInstance, prisma: PrismaClient)
     return reply.code(204).send();
   });
 
-  app.post("/portal/auth/keepalive", { onRequest: portalSelf, schema: SCHEMAS.none }, async (request, reply) => {
-    await touchPortalSession(prisma, request.staff!.sessionId!);
-    return reply.code(204).send();
-  });
-
   app.get("/portal/me", { onRequest: portalSelf, schema: SCHEMAS.me }, async (request, reply) => {
     const user = await prisma.portalUser.findUniqueOrThrow({ where: { id: request.staff!.id }, select: { id: true, name: true, role: true } });
-    return reply.send({ user, idleMinutes: config.portalSession.idleMinutes });
+    return reply.send({ user, sessionDays: config.portalSession.days });
   });
 
   // ── Admin: Settings → Portal users ───────────────────────────────────────
@@ -149,7 +152,8 @@ export function registerPortalRoutes(app: FastifyInstance, prisma: PrismaClient)
     const users = await prisma.portalUser.findMany({ orderBy: [{ role: "asc" }, { createdAt: "asc" }] });
     const last = await prisma.portalSession.groupBy({ by: ["portalUserId"], _max: { createdAt: true } });
     const lastBy = new Map(last.map((l) => [l.portalUserId, l._max.createdAt]));
-    return reply.send({ users: users.map((u) => portalUserRow(u, lastBy.get(u.id) ?? null)) });
+    const live = await liveSessionCounts(prisma);
+    return reply.send({ users: users.map((u) => portalUserRow(u, lastBy.get(u.id) ?? null, live.get(u.id) ?? 0)) });
   });
 
   app.post("/admin/portal-users", { ...gate, schema: SCHEMAS.create, config: write }, async (request, reply) => {
@@ -206,4 +210,23 @@ export function registerPortalRoutes(app: FastifyInstance, prisma: PrismaClient)
       return reply.send({ user: portalUserRow(user) });
     });
   }
+
+  app.post("/admin/portal-users/:id/sign-out", { ...gate, schema: SCHEMAS.toggle, config: write }, async (request, reply) => {
+    if (!(await requireAdmin(request, reply))) return;
+    const { id } = request.params as { id: string };
+    const user = await prisma.portalUser.findUnique({ where: { id } });
+    if (!user) return reply.code(404).send({ error: "Portal user not found" });
+    const ended = await revokeAllPortalSessions(prisma, id);
+    await recordActivity(prisma, request, { actor: request.user!.userId, action: "portal_user.sign_out", target: id, reason: `${user.name}: signed out everywhere, ${ended} session(s) ended` });
+    return reply.send({ user: portalUserRow(user), ended });
+  });
+
+  /** "Sign out everywhere" for the admin's own account: every browser, this one too. */
+  app.post("/admin/me/sign-out-everywhere", { ...gate, schema: SCHEMAS.mine, config: write }, async (request, reply) => {
+    if (!(await requireAdmin(request, reply))) return;
+    const userId = request.user!.userId;
+    const ended = await signOutEverywhere(prisma, userId);
+    await recordActivity(prisma, request, { actor: userId, action: "admin.sign_out_everywhere", target: userId, reason: `${ended} session(s) ended` });
+    return reply.send({ ended });
+  });
 }

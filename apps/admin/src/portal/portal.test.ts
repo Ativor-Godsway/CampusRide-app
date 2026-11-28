@@ -75,5 +75,7 @@ describe("requests feed and activity words", () => {
     expect(deviceLabel("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit Version/17.0 Mobile Safari/604.1")).toBe("Safari on iPhone");
     expect(deviceLabel("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/120 Safari/537.36")).toBe("Chrome on Mac");
     expect(activityLabel("portal.login.failure")).toBe("Sign-in refused");
+    expect(activityLabel("admin.sign_out_everywhere")).toBe("Signed out everywhere");
+    expect(activityLabel("portal_user.sign_out")).toBe("Signed a portal user out everywhere");
   });
 });

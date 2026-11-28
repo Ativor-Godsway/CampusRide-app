@@ -38,7 +38,6 @@ export function PasswordLogin({ onAdmin }: { onAdmin?: () => void }) {
         sessionExpiresAt: r.sessionExpiresAt,
         signedInWith: "password",
         kind: "portal",
-        idleMinutes: r.idleMinutes,
       });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not sign in");
@@ -66,7 +65,9 @@ export function PasswordLogin({ onAdmin }: { onAdmin?: () => void }) {
         </p>
       ) : null}
       {!error && endedReason ? <p className="muted">{endedReason}</p> : null}
-      <p className="muted small">Forgot your password? Ask the CampusRide admin to set a new one. Every sign-in is recorded.</p>
+      <p className="muted small">
+        You stay signed in on this device for 30 days after you last use it. Forgot your password? Ask the CampusRide admin to set a new one. Every sign-in is recorded.
+      </p>
       {onAdmin ? (
         <button type="button" className="link" onClick={onAdmin}>
           CampusRide admin? Sign in with a phone code

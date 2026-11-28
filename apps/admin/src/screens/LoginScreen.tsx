@@ -221,7 +221,7 @@ export function LoginScreen() {
           </p>
         ) : null}
         {!error && endedReason ? <p className="muted">{endedReason}</p> : null}
-        <p className="muted small">Administrators only. Every sign-in is recorded.</p>
+        <p className="muted small">Administrators only. You stay signed in on this device for 30 days after you last use it. Every sign-in is recorded.</p>
         <button type="button" className="link" onClick={() => setMode("password")}>
           Finance or investor? Sign in with a password
         </button>

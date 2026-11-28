@@ -171,7 +171,7 @@ describe("adding a passkey and signing in with it", () => {
     expect(body.user).toMatchObject({ id: a.user.id, role: "ADMIN" });
     expect(body.accessToken).toBeTruthy();
     expect(body.refreshToken).toBeTruthy();
-    expect(Date.parse(body.sessionExpiresAt) - Date.now()).toBeGreaterThan((config.adminSession.maxHours - 1) * 3600_000);
+    expect(Date.parse(body.sessionExpiresAt) - Date.now()).toBeGreaterThan((config.adminSession.days - 1) * 24 * 3600_000);
     // The session works on admin routes.
     const me = await app.inject({ method: "GET", url: "/admin/passkeys", headers: { authorization: `Bearer ${body.accessToken}` } });
     expect(me.statusCode).toBe(200);

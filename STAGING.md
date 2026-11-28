@@ -577,8 +577,8 @@ Open http://localhost:5173. To try each role in turn, sign out between them
    correction whose own balance matches the books (here GH₵4,700).
 7. **Transfer**: Main → Float needs a balance and a screenshot for both.
 8. There is no edit or delete anywhere.
-9. Leave the tab for 30 minutes: it signs out ("after 30 minutes without
-   activity").
+9. Close the tab and open the site again (even days later): still signed in.
+   A session lasts 30 days after it was last used.
 
 ### Isaac (investor)
 
@@ -602,9 +602,11 @@ Open http://localhost:5173. To try each role in turn, sign out between them
 
 1. Sign in as Admin Staging as usual. New in the menu: **Requests feed**,
    **Finance**, **Activity log**.
-2. Settings → **Portal users**: Bill and Isaac with their numbers and when
-   they last signed in. Add one, "Set a new password" (their open session ends
-   at once), "Turn off" (they can't sign in), "Turn on".
+2. Settings → **Portal users**: Bill and Isaac with their numbers, when
+   they last signed in and on how many browsers. Add one, "Set a new
+   password" (their open sessions end at once), **Sign out everywhere** (their
+   open tabs go to the sign-in page on their next click; they can sign in
+   again), "Turn off" (they can't sign in), "Turn on".
 3. Settings → **Finance alerts**: who gets the text. Staging normally sends no
    SMS; with SMS on, each entry texts e.g. "CampusRide MISMATCH: GHS 100 out -
    Transport. Operations float balance GHS 4,800 (GHS 50 missing). Details: …".
@@ -612,6 +614,10 @@ Open http://localhost:5173. To try each role in turn, sign out between them
    opened, file opened or downloaded, entry, and admin change, with IP and
    device. Filter by person, kind and dates.
 5. Finance → **Add an account**; it waits for its opening balance.
+6. Settings → Admin users → **Your sessions → Sign out everywhere**: this tab
+   and every other browser you're signed in on go to the sign-in page at once.
+7. The sign-in page says you stay signed in for 30 days after you last use
+   the site; reopen it tomorrow and you're still in.
 
 ### Clean up
 

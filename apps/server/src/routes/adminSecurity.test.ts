@@ -13,7 +13,7 @@ import { DummyPaymentService } from "../services/payment/DummyPaymentService";
 import { CapturingOtpService } from "../services/auth/testFixtures";
 import { registerAuthRoutes } from "./auth";
 import { signAccessToken, signVerificationToken } from "../services/auth/tokens";
-import { refresh } from "../services/auth/authService";
+import { forgetLiveLogins, refresh } from "../services/auth/authService";
 import { adminPhoneAllowed, maskPhone } from "../services/auth/adminAccess";
 import { forgetAccount } from "../services/auth/accountStatus";
 import { createTestUser } from "../services/ride/testFixtures";
@@ -151,72 +151,79 @@ describe("ADMIN_PHONE_ALLOWLIST", () => {
 
 // ─── Admin sessions ───────────────────────────────────────────────────────
 
-describe("admin sessions are short", () => {
+describe("admin sessions: 30 days from the last use", () => {
   const s = config.adminSession;
-  const MIN = 60_000;
+  const DAY = 24 * 60 * 60_000;
+  const get = (url: string, token: string) => app.inject({ method: "GET", url, headers: { authorization: `Bearer ${token}` } });
+  const post = (url: string, token: string) => app.inject({ method: "POST", url, headers: { authorization: `Bearer ${token}` }, payload: {} });
 
-  it("an admin gets a 10-minute access token, a refresh token that dies after 30 idle minutes, and an 8-hour end", async () => {
+  it("an admin gets a 10-minute access token naming its login, and a refresh token good for 30 days", async () => {
     const admin = await account("ADMIN");
     const before = Date.now();
     const res = await loginRequest(admin.phone);
     expect(res.statusCode).toBe(200);
     const body = res.json();
+    expect(s.days).toBe(30);
 
-    const access = jwt.decode(body.accessToken) as { exp: number; iat: number };
+    const access = jwt.decode(body.accessToken) as { exp: number; iat: number; sid?: string };
     expect(access.exp - access.iat).toBe(s.accessTokenMinutes * 60);
-    const stored = await prisma.refreshToken.findFirstOrThrow({
-      where: { userId: admin.id, revokedAt: null },
-    });
-    expect(stored.expiresAt.getTime() - before).toBeGreaterThanOrEqual(s.idleMinutes * MIN - 5_000);
-    expect(stored.expiresAt.getTime() - before).toBeLessThanOrEqual(s.idleMinutes * MIN + 5_000);
-    expect(Date.parse(body.sessionExpiresAt) - before).toBeGreaterThan(
-      s.maxHours * 60 * MIN - 5_000,
-    );
-    expect(Date.parse(body.sessionExpiresAt) - before).toBeLessThan(s.maxHours * 60 * MIN + 5_000);
+    const stored = await prisma.refreshToken.findFirstOrThrow({ where: { userId: admin.id, revokedAt: null } });
+    expect(access.sid).toBe(stored.familyId);
+    expect(stored.expiresAt.getTime() - before).toBeGreaterThanOrEqual(30 * DAY - 5_000);
+    expect(stored.expiresAt.getTime() - before).toBeLessThanOrEqual(30 * DAY + 5_000);
+    expect(Math.abs(Date.parse(body.sessionExpiresAt) - stored.expiresAt.getTime())).toBeLessThan(1_000);
   });
 
-  it("renewing keeps the same hard end, and nothing outlives it", async () => {
+  it("each renewal moves the end 30 days ahead: used every few weeks, it never ends", async () => {
     const admin = await account("ADMIN");
-    const login = (await loginRequest(admin.phone)).json();
+    let tokens = (await loginRequest(admin.phone)).json() as { refreshToken: string; sessionExpiresAt?: string };
     const t0 = Date.now();
-
-    // Renewed 7h50m in: the new access token stops at the 8-hour mark.
-    const late = new Date(t0 + (s.maxHours * 60 - 10) * MIN);
-    await prisma.refreshToken.updateMany({
-      where: { userId: admin.id },
-      data: { expiresAt: new Date(late.getTime() + MIN) },
-    });
-    const renewed = await refresh(prisma, login.refreshToken, late);
-    expect(renewed.sessionExpiresAt).toBe(login.sessionExpiresAt);
-    const access = jwt.decode(renewed.accessToken) as { exp: number; iat: number };
-    expect(access.exp * 1000).toBeLessThanOrEqual(Date.parse(login.sessionExpiresAt) + 1000);
-    expect(access.exp - access.iat).toBeLessThanOrEqual(10 * 60 + 1);
+    for (const day of [29, 58, 87]) {
+      const at = new Date(t0 + day * DAY);
+      tokens = await refresh(prisma, tokens.refreshToken, at);
+      expect(Date.parse(tokens.sessionExpiresAt!) - at.getTime()).toBeGreaterThanOrEqual(30 * DAY - 1_000);
+    }
   });
 
-  it("after the hard end, renewal is refused and the whole login revoked", async () => {
+  it("unused for more than 30 days, it has ended", async () => {
     const admin = await account("ADMIN");
     const login = (await loginRequest(admin.phone)).json();
-    const after = new Date(Date.parse(login.sessionExpiresAt) + MIN);
-    await prisma.refreshToken.updateMany({
-      where: { userId: admin.id },
-      data: { expiresAt: new Date(after.getTime() + MIN) },
-    });
-    await expect(refresh(prisma, login.refreshToken, after)).rejects.toMatchObject({
-      name: "AdminSessionEndedError",
-      reason: "max_length",
-    });
-    expect(await prisma.refreshToken.count({ where: { userId: admin.id, revokedAt: null } })).toBe(
-      0,
-    );
-  });
-
-  it("after 30 idle minutes the refresh token has simply expired", async () => {
-    const admin = await account("ADMIN");
-    const login = (await loginRequest(admin.phone)).json();
-    const idle = new Date(Date.now() + (s.idleMinutes + 1) * MIN);
-    await expect(refresh(prisma, login.refreshToken, idle)).rejects.toMatchObject({
+    await expect(refresh(prisma, login.refreshToken, new Date(Date.now() + 31 * DAY))).rejects.toMatchObject({
       name: "InvalidRefreshTokenError",
     });
+  });
+
+  it("signing out stops the access token at once, not after its 10 minutes", async () => {
+    const admin = await account("ADMIN");
+    const login = (await loginRequest(admin.phone)).json();
+    expect((await get("/admin/drivers/pending", login.accessToken)).statusCode).toBe(200);
+    await app.inject({ method: "POST", url: "/auth/logout", payload: { refreshToken: login.refreshToken } });
+    forgetLiveLogins();
+    expect((await get("/admin/drivers/pending", login.accessToken)).statusCode).toBe(401);
+  });
+
+  it("Sign out everywhere ends every login of the admin, this one included, and only theirs", async () => {
+    const admin = await account("ADMIN");
+    const other = await account("ADMIN");
+    const a1 = (await loginRequest(admin.phone)).json();
+    const a2 = (await loginRequest(admin.phone)).json();
+    const o1 = (await loginRequest(other.phone)).json();
+    const res = await post("/admin/me/sign-out-everywhere", a1.accessToken);
+    expect(res.statusCode).toBe(200);
+    expect(res.json().ended).toBe(2);
+    for (const t of [a1, a2]) {
+      expect((await get("/admin/drivers/pending", t.accessToken)).statusCode).toBe(401);
+      await expect(refresh(prisma, t.refreshToken)).rejects.toBeTruthy();
+    }
+    expect((await get("/admin/drivers/pending", o1.accessToken)).statusCode).toBe(200);
+    expect(await prisma.adminAuditLog.count({ where: { actor: admin.id, action: "admin.sign_out_everywhere" } })).toBe(1);
+  });
+
+  it("taking the number off the allowlist still ends the login at the next renewal", async () => {
+    const admin = await account("ADMIN");
+    const login = (await loginRequest(admin.phone)).json();
+    allowlist.push("+233200000999");
+    await expect(refresh(prisma, login.refreshToken)).rejects.toMatchObject({ name: "AdminSessionEndedError", reason: "not_allowlisted" });
   });
 
   it("riders keep their usual sessions", async () => {

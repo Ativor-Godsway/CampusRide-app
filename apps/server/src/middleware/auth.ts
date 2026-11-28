@@ -6,6 +6,7 @@ import {
   type AccessTokenPayload,
 } from "../services/auth/tokens";
 import { loadActiveAccount } from "../services/auth/accountStatus";
+import { adminLoginLive } from "../services/auth/authService";
 import { adminPhoneAllowed } from "../services/auth/adminAccess";
 import { config } from "../config";
 import { isDevLoopbackExempt } from "../lib/security";
@@ -90,7 +91,13 @@ export async function requireAuth(request: FastifyRequest, reply: FastifyReply):
     return refuse(request, reply, INVALID_TOKEN);
   }
 
-  request.user = { userId: account.userId, role: account.role };
+  // An admin token names its login: refused the moment that login ends
+  // (signed out, "Sign out everywhere", 30 days unused).
+  if (payload.sid && !(await adminLoginLive(prisma, payload.sid))) {
+    return refuse(request, reply, INVALID_TOKEN, false);
+  }
+
+  request.user = { userId: account.userId, role: account.role, ...(payload.sid ? { sid: payload.sid } : {}) };
 }
 
 /**

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ApiError, createPortalUser, getPortalUsers, setPortalPassword, setPortalUserActive, type PortalRole, type PortalUserRow } from "../api";
+import { ApiError, createPortalUser, getPortalUsers, setPortalPassword, setPortalUserActive, signOutPortalUserEverywhere, type PortalRole, type PortalUserRow } from "../api";
 import { useToken } from "../auth";
 import { Chip } from "../components/Chip";
 import { useToast } from "../components/Toast";
@@ -56,7 +56,8 @@ function UserRow({ user, onChanged }: { user: PortalUserRow; onChanged: () => vo
       <div>
         <strong>{user.name}</strong> · {user.phone} · {ROLE_WORDS[user.role]} {user.active ? <Chip tone="green">Active</Chip> : <Chip tone="red">Turned off</Chip>}
         <div className="muted small">
-          Password set {dayAndTime(user.passwordSetAt)} · {user.lastSignInAt ? `last signed in ${dayAndTime(user.lastSignInAt)}` : "never signed in"}
+          Password set {dayAndTime(user.passwordSetAt)} · {user.lastSignInAt ? `last signed in ${dayAndTime(user.lastSignInAt)}` : "never signed in"} ·{" "}
+          {user.activeSessions === 0 ? "not signed in anywhere" : `signed in on ${user.activeSessions} ${user.activeSessions === 1 ? "browser" : "browsers"}`}
         </div>
       </div>
       {resetting ? (
@@ -84,6 +85,15 @@ function UserRow({ user, onChanged }: { user: PortalUserRow; onChanged: () => vo
         <div className="row-buttons">
           <button type="button" className="tonal-button" disabled={busy} onClick={() => setResetting(true)}>
             Set a new password
+          </button>
+          <button
+            type="button"
+            className="tonal-button"
+            disabled={busy || user.activeSessions === 0}
+            title="Ends every session they have now. They can sign in again with their password."
+            onClick={() => void run(() => signOutPortalUserEverywhere(token, user.id), `${user.name} is signed out everywhere.`)}
+          >
+            Sign out everywhere
           </button>
           {user.active ? (
             <button type="button" className="danger-button" disabled={busy} onClick={() => void run(() => setPortalUserActive(token, user.id, false), `${user.name} can no longer sign in.`)}>

@@ -18,14 +18,15 @@ driver names, phone numbers, plates, GPS points, notes or ids: drivers are
 
 Portal users are created only in **Settings → Portal users**: name, phone,
 role and a password (at least 10 characters; "Make one" suggests a strong
-one). Tell them the password yourself: nothing is sent. "Set a new password"
-and "Turn off" end every session they have. There is no sign-up and no
+one). Tell them the password yourself: nothing is sent. "Set a new password",
+"Turn off" and "Sign out everywhere" end every session they have at once. There is no sign-up and no
 "forgot password".
 
-Sessions end after 30 minutes without a click or key press
-(`PORTAL_IDLE_MINUTES`), 12 hours after signing in
-(`PORTAL_SESSION_MAX_HOURS`), or on sign-out. Sign-ins are limited to 8 tries
-per number and 40 per IP in 15 minutes.
+Sessions (yours too) last 30 days after they were last used, renewed on
+every use (`PORTAL_SESSION_DAYS`, `ADMIN_SESSION_DAYS`). They end at once on
+sign-out, a new password, Turn off, or **Sign out everywhere** (Settings →
+Portal users for them; Settings → Admin users → Your sessions for you).
+Sign-ins are limited to 8 tries per number and 40 per IP in 15 minutes.
 
 ## Finance rules
 
