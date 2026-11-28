@@ -14,6 +14,7 @@ import { hourLabel, whenShort } from "../lib/time";
 import { shortName } from "../lib/labels";
 import type { Column } from "../components/DataTable";
 import { usePagePeriod } from "../lib/usePeriod";
+import { useSiteRole } from "../lib/role";
 import { usePolled } from "../lib/usePolled";
 import { Freshness, Page, Section } from "../shell/Page";
 import { DAY_HOURS } from "./Overview";
@@ -52,6 +53,8 @@ export function CancellationsPage() {
   const who = search.get("who") ?? "";
   const query = periodQuery(period);
   const data = usePolled(() => getCancellations(token, query, who || undefined), `${query}|${who}`);
+  // The investor sees the counts; the lists of rides name riders and drivers.
+  const investor = useSiteRole() === "INVESTOR";
 
   return (
     <Page title="Cancellations" subtitle={periodLabel(period)} controls={<Freshness updatedAt={data.updatedAt} onRefresh={data.refresh} loading={data.loading} />}>
@@ -95,14 +98,14 @@ export function CancellationsPage() {
                 {d.driverCancels.reasons.length ? (
                   <BarList items={d.driverCancels.reasons.map((r) => ({ label: r.label, value: r.count }))} summary="Driver cancellations by reason" />
                 ) : null}
-                <DataTable
+                {investor ? null : <DataTable
                   columns={DRIVER_CANCEL_COLUMNS}
                   rows={d.driverCancels.rows}
                   rowKey={(c) => c.id}
                   onRowClick={(c) => navigate(withParams(path, search, { ride: c.rideId }))}
                   rowLabel={(c) => `Open the ride ${c.driver.name} cancelled ${c.riderName}'s pickup on`}
                   empty="No driver cancelled a pickup in this period."
-                />
+                />}
               </Section>
             ) : null}
             <Collapsible id="cancels.hour" title="By hour of the request" hint="When in the day requests were cancelled.">
@@ -113,6 +116,9 @@ export function CancellationsPage() {
                 height={160}
               />
             </Collapsible>
+            {investor ? (
+              <p className="muted small">Each request and what happened to it is on the Requests page.</p>
+            ) : (
             <Section
               title="Cancelled rides"
               actions={
@@ -137,6 +143,7 @@ export function CancellationsPage() {
                 empty="No cancelled rides."
               />
             </Section>
+            )}
           </>
         )}
       </Loaded>

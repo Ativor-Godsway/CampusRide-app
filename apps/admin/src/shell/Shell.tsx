@@ -6,7 +6,7 @@ import { cedis } from "../lib/money";
 import { Link, useRouter } from "../lib/router";
 import { initials } from "../lib/labels";
 import { usePolled } from "../lib/usePolled";
-import { NAV, navGroups, type NavItem } from "./nav";
+import { navForRole, navGroups, type NavItem, type SiteRole } from "./nav";
 import { useInvestorView } from "../lib/useInvestorView";
 import { InvestorBadge } from "./Page";
 import { ShellContext, useShell as useContextSummary } from "./ShellContext";
@@ -47,7 +47,11 @@ export function Shell({ children }: { children: ReactNode }) {
   const token = useToken();
   const { session, signOut } = useAuth();
   const { path } = useRouter();
-  const polled = usePolled(() => getSummary(token), "summary");
+  const role = (session?.user.role ?? "ADMIN") as SiteRole;
+  const portal = session?.kind === "portal";
+  const NAV = navForRole(role);
+  // The badges' summary is admin data: a portal session never asks for it.
+  const polled = usePolled<Summary | null>(() => (portal ? Promise.resolve(null) : getSummary(token)), portal ? "no-summary" : "summary");
   const [summary, setSummary] = useState<Summary | null>(null);
   useEffect(() => {
     if (polled.data) setSummary(polled.data);
@@ -56,7 +60,8 @@ export function Shell({ children }: { children: ReactNode }) {
   const shell = useMemo(() => ({ summary, refreshSummary }), [summary, refreshSummary]);
   const isActive = useCallback((item: NavItem) => (item.path === "/" ? path === "/" : path.startsWith(item.path)), [path]);
   const investor = useInvestorView();
-  const name = investor.on ? "Admin" : (session?.user.name ?? "Admin");
+  const name = investor.on && !portal ? "Admin" : (session?.user.name ?? "Admin");
+  const sub = role === "INVESTOR" ? "Investor · read-only" : role === "FINANCE" ? "Finance" : "Admin";
   const moreActive = !NAV.some((n) => n.tab && isActive(n)) && path !== "/";
 
   return (
@@ -70,10 +75,10 @@ export function Shell({ children }: { children: ReactNode }) {
             <Logo />
             <div>
               <span className="brand-name">CampusRide</span>
-              <span className="brand-sub">Admin</span>
+              <span className="brand-sub">{sub}</span>
             </div>
           </div>
-          {navGroups().map(({ group, items }) => (
+          {navGroups(NAV).map(({ group, items }) => (
             <div key={group ?? "top"} role="group" aria-label={group ?? "Overview"}>
               {group ? <div className="nav-group">{group}</div> : null}
               <ul className="nav-list">
@@ -94,10 +99,16 @@ export function Shell({ children }: { children: ReactNode }) {
               {initials(name)}
             </span>
             <div className="me-text">
-              <Link to="/settings?section=admins" className="me-name" title="Your name and the other admins: Settings → Admin users">
-                {name}
-              </Link>
-              <span className="me-how">{session?.signedInWith === "passkey" ? "Signed in with passkey" : session?.signedInWith === "code" ? "Signed in with code" : "Signed in"}</span>
+              {portal ? (
+                <span className="me-name">{name}</span>
+              ) : (
+                <Link to="/settings?section=admins" className="me-name" title="Your name and the other admins: Settings → Admin users">
+                  {name}
+                </Link>
+              )}
+              <span className="me-how">
+                {session?.signedInWith === "passkey" ? "Signed in with passkey" : session?.signedInWith === "code" ? "Signed in with code" : session?.signedInWith === "password" ? "Signed in with password" : "Signed in"}
+              </span>
             </div>
             <button type="button" className="icon-button" aria-label="Sign out" title="Sign out" onClick={() => signOut()}>
               <Icon name="signout" />
@@ -106,7 +117,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </nav>
         <main id="main" className="main" tabIndex={-1}>
           {children}
-          <InvestorBadge />
+          {portal ? null : <InvestorBadge />}
         </main>
         <nav className="tabbar" aria-label="Admin sections">
           {NAV.filter((n) => n.tab).map((item) => (
@@ -134,6 +145,7 @@ export function Shell({ children }: { children: ReactNode }) {
 /** The phone's More tab: every page not on the tab bar, then signing out. */
 export function MorePage() {
   const { session, signOut } = useAuth();
+  const NAV = navForRole((session?.user.role ?? "ADMIN") as SiteRole);
   const { summary } = useContextSummary();
   return (
     <div className="page more-page">

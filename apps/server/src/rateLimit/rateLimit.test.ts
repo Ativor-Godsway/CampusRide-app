@@ -305,7 +305,8 @@ describe("one person's limit never touches another, even on the same IP", () => 
       const [method, pattern] = route.split(" ") as [string, string];
       const url = pattern.replace(/:[A-Za-z]+/g, "c-placeholder");
       // Admin routes refuse anyone else (403) before counting: an admin asks.
-      const role = pattern.startsWith("/admin")
+      // Finance routes are admin + finance staff: an admin asks too.
+      const role = pattern.startsWith("/admin") || pattern.startsWith("/finance")
         ? "ADMIN"
         : route.includes("/driver") || route.includes("claim") || route.includes("reject") || route.includes("uploads")
           ? "DRIVER"

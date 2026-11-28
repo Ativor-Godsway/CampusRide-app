@@ -162,6 +162,9 @@ services:
       # blocked by CORS and the app appears to be broken while the API is
       # fine. Comma-separate multiple origins, e.g.
       #   https://campusride-admin.onrender.com
+      # The same site also answers on the finance and investor portal
+      # addresses (2026-11-30), so with those domains added the list is
+      #   https://campusride-admin.onrender.com,https://investor.campusride.app,https://finance.campusride.app
       #
       # NO TRAILING SLASHES, though the parser now strips them defensively: a
       # browser's Origin header is scheme+host+port only, so "…onrender.com/"
@@ -297,6 +300,14 @@ services:
     # fails the deploy rather than shipping.
     buildCommand: npm install && npm run build:admin
     staticPublishPath: apps/admin/dist
+
+    # The finance and investor portals are this same site: each role sees
+    # only its own pages, and these addresses open on the password sign-in
+    # (docs/runbooks/finance-investor-portals.md). Admin passkeys stay on
+    # campusride-admin.onrender.com (a passkey belongs to one address).
+    domains:
+      - investor.campusride.app
+      - finance.campusride.app
 
     # Client-side app with a single entry point: every path must serve
     # index.html, or a refresh on any screen 404s.

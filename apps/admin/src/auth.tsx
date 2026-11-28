@@ -1,16 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { keepSessionAlive, logout, setSessionHooks, type AuthUser } from "./api";
+import { keepSessionAlive, logout, portalLogout, setSessionHooks, type AuthUser } from "./api";
 
 /**
  * Session state for the admin app.
  *
- * The server decides how long a session lasts: a 10-minute access token,
- * renewed with a single-use refresh token; an hour without renewing, or 12
- * hours from signing in, ends it. This page renews in the background while
- * someone is clicking or typing (every RENEW_WHILE_ACTIVE_MS of activity), so
- * reading one screen for a long time doesn't end it, and signs itself out
- * after INACTIVITY_MS with no click or key press in any tab, so a screen of
- * rider phone numbers isn't left open on an unattended computer.
+ * The server decides how long a session lasts: 30 days from its last use,
+ * renewed on every use, for admins and portal users alike. Sign out, "Sign
+ * out everywhere" (Settings), a password reset or a turned-off account end
+ * it at once. An admin holds a 10-minute access token renewed with a
+ * single-use refresh token: this page renews it in the background while
+ * someone is clicking or typing (every RENEW_WHILE_ACTIVE_MS of activity),
+ * and after a pause the next request renews it. A portal session is renewed
+ * by the server on each request.
  *
  * Every tab of the site shares one session (localStorage, kept in step by
  * `storage` events), so a new tab stays signed in, and renewals are taken one
@@ -21,12 +22,25 @@ export interface Session {
   user: AuthUser;
   accessToken: string;
   refreshToken?: string;
-  /** When the server ends this session whatever happens (ISO). */
+  /** Admins: when the session ends if it isn't used again (ISO; moved ahead on each renewal). */
   sessionExpiresAt?: string;
   /** When the tokens were last renewed (epoch ms); the background renewal counts from it. */
   renewedAt?: number;
   /** How this session began, shown under the admin's name. */
-  signedInWith?: "passkey" | "code";
+  signedInWith?: "passkey" | "code" | "password";
+  /**
+   * "portal": the finance person or the investor (phone + password). The
+   * access token is the portal session itself ("crp_…"); the server renews
+   * it on each request and ends it after 30 days unused.
+   */
+  kind?: "admin" | "portal";
+}
+
+/** A session this site may use: an admin's, or a finance / investor portal session. */
+export function usableSession(s: Session | null | undefined): boolean {
+  if (!s?.accessToken || !s.user) return false;
+  if (s.kind === "portal") return (s.user.role === "FINANCE" || s.user.role === "INVESTOR") && s.accessToken.startsWith("crp_");
+  return s.user.role === "ADMIN";
 }
 
 interface AuthContextValue {
@@ -40,10 +54,9 @@ interface AuthContextValue {
 const STORAGE_KEY = "campusride.admin.session";
 /** The last click or key press in any tab (epoch ms). */
 const ACTIVITY_KEY = "campusride.admin.activity";
-const INACTIVITY_MS = 60 * 60_000;
-/** While active, the tokens are renewed once they are this old (well inside the server's idle hour). */
+/** While active, an admin's tokens are renewed once they are this old (the access token lasts 10 minutes). */
 const RENEW_WHILE_ACTIVE_MS = 10 * 60_000;
-/** How often the page checks for inactivity and renewal. */
+/** How often the page checks whether to renew. */
 const CHECK_MS = 60_000;
 /** Activity is written to storage at most this often. */
 const ACTIVITY_WRITE_MS = 15_000;
@@ -55,11 +68,10 @@ function readStoredSession(): Session | null {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Session;
-    // Defensive: only an ADMIN session is usable here regardless of what is
-    // sitting in storage, and never one past its hard end or its idle hour.
-    if (parsed?.user?.role !== "ADMIN" || !parsed.accessToken) return null;
-    if (parsed.sessionExpiresAt && Date.parse(parsed.sessionExpiresAt) <= Date.now()) return null;
-    if (Date.now() - lastActivity() > INACTIVITY_MS) return null;
+    // Defensive: only an admin or portal session is usable here regardless of
+    // what is sitting in storage, and never an admin one past its end.
+    if (!usableSession(parsed)) return null;
+    if (parsed.kind !== "portal" && parsed.sessionExpiresAt && Date.parse(parsed.sessionExpiresAt) <= Date.now()) return null;
     return parsed;
   } catch {
     return null;
@@ -118,10 +130,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     (reason?: string) => {
       const wasSignedIn = latest.current !== null;
       const refreshToken = latest.current?.refreshToken;
+      const portalToken = latest.current?.kind === "portal" ? latest.current.accessToken : null;
       update(null);
       // A screen signing out after the session already ended keeps the reason shown.
       setEndedReason((previous) => reason ?? (wasSignedIn ? null : previous));
       if (refreshToken) void logout(refreshToken);
+      if (portalToken) void portalLogout(portalToken);
     },
     [update],
   );
@@ -158,21 +172,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => setSessionHooks(null);
   }, [update]);
 
-  // The hard end, even with the tab left open.
-  const expiresAt = session?.sessionExpiresAt;
-  useEffect(() => {
-    if (!expiresAt) return;
-    const ms = Date.parse(expiresAt) - Date.now();
-    const timer = window.setTimeout(
-      () => signOut("Your admin session has ended (sessions last at most 12 hours). Please sign in again."),
-      Math.max(0, ms),
-    );
-    return () => window.clearTimeout(timer);
-  }, [expiresAt, signOut]);
-
-  // Activity in this tab is shared with the others; once a minute, sign out
-  // after an hour with none anywhere, or renew if there was some since the
-  // tokens were last renewed and they're getting old.
+  // Activity in this tab is shared with the others; once a minute, an
+  // admin's tokens are renewed if there was some since they were last
+  // renewed and they're getting old. (Portal sessions: the server renews them.)
   const signedIn = session !== null;
   useEffect(() => {
     if (!signedIn) return;
@@ -187,20 +189,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const events = ["mousedown", "keydown", "touchstart", "scroll"] as const;
     for (const e of events) window.addEventListener(e, activity, { passive: true });
     const timer = window.setInterval(() => {
+      const current = latest.current;
+      if (!current || current.kind === "portal") return;
       const now = Date.now();
-      const active = lastActivity();
-      if (now - active > INACTIVITY_MS) {
-        signOut("You were signed out after an hour without activity. Please sign in again.");
-        return;
-      }
-      const renewedAt = latest.current?.renewedAt ?? 0;
-      if (active > renewedAt && now - renewedAt >= RENEW_WHILE_ACTIVE_MS) void keepSessionAlive();
+      const renewedAt = current.renewedAt ?? 0;
+      if (lastActivity() > renewedAt && now - renewedAt >= RENEW_WHILE_ACTIVE_MS) void keepSessionAlive();
     }, CHECK_MS);
     return () => {
       window.clearInterval(timer);
       for (const e of events) window.removeEventListener(e, activity);
     };
-  }, [signedIn, signOut]);
+  }, [signedIn]);
 
   const value = useMemo(() => ({ session, endedReason, signIn, signOut }), [session, endedReason, signIn, signOut]);
 

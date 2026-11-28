@@ -55,6 +55,7 @@
     "staging:secrets": "ts-node --transpile-only -r tsconfig-paths/register src/scripts/staging/secrets.ts",
     "staging:seed": "ts-node --transpile-only -r tsconfig-paths/register src/scripts/staging/seedSetup.ts",
     "staging:accounts": "ts-node --transpile-only -r tsconfig-paths/register src/scripts/staging/accounts.ts",
+    "staging:portals": "ts-node --transpile-only -r tsconfig-paths/register src/scripts/staging/portals.ts",
     "staging:db:migrate": "ts-node --transpile-only -r tsconfig-paths/register src/scripts/staging/migrate.ts",
     "staging:db:rebuild": "ts-node --transpile-only -r tsconfig-paths/register src/scripts/staging/rebuild.ts",
     "staging:fake-requests": "ts-node --transpile-only -r tsconfig-paths/register src/dev/requestSim/cli.ts --staging",

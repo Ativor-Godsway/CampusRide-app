@@ -273,8 +273,8 @@ logs which are missing (names only): `DATABASE_URL`, `DIRECT_URL`,
 `CORS_ALLOWED_ORIGINS`, `ADMIN_PHONE_ALLOWLIST`, `SUPPORT_CONTACT_PHONE`, and
 working login-code SMS settings. The full list and rules:
 [docs/security/admin-and-secrets.md](docs/security/admin-and-secrets.md#what-the-server-refuses-to-start-without-production).
-Admin sessions: `ADMIN_ACCESS_TOKEN_MINUTES` (10), `ADMIN_IDLE_MINUTES` (30),
-`ADMIN_SESSION_MAX_HOURS` (8).
+Sessions: `ADMIN_ACCESS_TOKEN_MINUTES` (10), `ADMIN_SESSION_DAYS` (30) and
+`PORTAL_SESSION_DAYS` (30): days a session lasts after it was last used.
 
 Rate limits: every limit is a `RATE_LIMIT_*` variable with a sensible default
 (full list: [docs/security/rate-limits.md](docs/security/rate-limits.md)).

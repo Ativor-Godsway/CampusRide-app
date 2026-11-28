@@ -31,6 +31,7 @@ import { DummyPaymentService } from "../services/payment/DummyPaymentService";
 import { signAccessToken, signVerificationToken } from "../services/auth/tokens";
 import { deleteAccount } from "../services/auth/deleteAccount";
 import { login } from "../services/auth/authService";
+import { createPortalSession } from "../services/portal/sessions";
 import { createTestDriver, createTestUser, getTestZones } from "../services/ride/testFixtures";
 import { newToken } from "../services/push/testFixtures";
 
@@ -46,7 +47,12 @@ type Access =
   /** The URL or body names a ride/seat/rating that must be the caller's: OWNERSHIP_CASES covers it. */
   | "owner"
   /** ADMIN accounts only. */
-  | "admin";
+  | "admin"
+  /**
+   * Admins and/or portal users (finance, investor): the roles in
+   * STAFF_ROLES, checked by middleware/staff.ts. Riders and drivers get 403.
+   */
+  | "staff";
 
 const ROUTE_ACCESS: Record<string, Access> = {
   "GET /health": "public",
@@ -228,6 +234,50 @@ const ROUTE_ACCESS: Record<string, Access> = {
   "GET /admin/riders/:id": "admin",
   "GET /admin/safety": "admin",
   "POST /admin/sos/:id/handle": "admin",
+
+  // Finance and investor portals (2026-11-30).
+  "POST /portal/auth/login": "public",
+  "POST /portal/auth/logout": "staff",
+  "GET /portal/me": "staff",
+  "GET /finance/summary": "staff",
+  "GET /finance/entries": "staff",
+  "GET /finance/entries/:id": "staff",
+  "GET /finance/files/:id": "staff",
+  "POST /finance/uploads": "staff",
+  "POST /finance/entries": "staff",
+  "GET /investor/requests": "staff",
+  "GET /investor/kpis": "staff",
+  "GET /investor/supply-demand": "staff",
+  "GET /investor/cancellations": "staff",
+  "POST /activity/page-view": "staff",
+  "GET /admin/portal-users": "admin",
+  "POST /admin/portal-users": "admin",
+  "POST /admin/portal-users/:id/password": "admin",
+  "POST /admin/portal-users/:id/disable": "admin",
+  "POST /admin/portal-users/:id/enable": "admin",
+  "POST /admin/portal-users/:id/sign-out": "admin",
+  "POST /admin/me/sign-out-everywhere": "admin",
+  "POST /admin/finance/accounts": "admin",
+  "GET /admin/finance/alerts": "admin",
+  "PUT /admin/finance/alerts": "admin",
+  "GET /admin/activity": "admin",
+};
+
+/** Who may use each "staff" route (anyone else signed in gets 403). */
+const STAFF_ROLES: Record<string, ReadonlyArray<"ADMIN" | "FINANCE" | "INVESTOR">> = {
+  "POST /portal/auth/logout": ["FINANCE", "INVESTOR"],
+  "GET /portal/me": ["FINANCE", "INVESTOR"],
+  "GET /finance/summary": ["ADMIN", "FINANCE", "INVESTOR"],
+  "GET /finance/entries": ["ADMIN", "FINANCE", "INVESTOR"],
+  "GET /finance/entries/:id": ["ADMIN", "FINANCE", "INVESTOR"],
+  "GET /finance/files/:id": ["ADMIN", "FINANCE", "INVESTOR"],
+  "POST /finance/uploads": ["ADMIN", "FINANCE"],
+  "POST /finance/entries": ["ADMIN", "FINANCE"],
+  "GET /investor/requests": ["ADMIN", "INVESTOR"],
+  "GET /investor/kpis": ["ADMIN", "INVESTOR"],
+  "GET /investor/supply-demand": ["ADMIN", "INVESTOR"],
+  "GET /investor/cancellations": ["ADMIN", "INVESTOR"],
+  "POST /activity/page-view": ["ADMIN", "FINANCE", "INVESTOR"],
 };
 
 // ─── App, people and rides ─────────────────────────────────────────────────
@@ -492,6 +542,58 @@ describe("signed-in routes refuse anyone not signed in", () => {
     for (const route of gated()) {
       const { method, url } = urlFor(route);
       expect((await call(method, url, leaver.token, {})).statusCode, route).toBe(401);
+    }
+  });
+});
+
+describe("staff routes (finance, investor) go by role, on the server", () => {
+  const staffRoutes = () => Object.keys(ROUTE_ACCESS).filter((r) => ROUTE_ACCESS[r] === "staff");
+  const portalIds: string[] = [];
+
+  async function portalToken(role: "FINANCE" | "INVESTOR"): Promise<string> {
+    const user = await prisma.portalUser.create({
+      data: { name: `Auth ${role}`, phone: `+23399${Math.floor(1e6 + Math.random() * 8.9e6)}`, role, passwordHash: "scrypt$x", passwordSetAt: new Date(), createdBy: w.admin.user.id },
+    });
+    portalIds.push(user.id);
+    return (await createPortalSession(prisma, user.id, { ip: null, userAgent: null })).token;
+  }
+
+  afterAll(async () => {
+    await prisma.portalUser.deleteMany({ where: { id: { in: portalIds } } });
+  });
+
+  it("every staff route says which roles may use it", () => {
+    expect(staffRoutes().sort()).toEqual(Object.keys(STAFF_ROLES).sort());
+  });
+
+  it("refuse riders and drivers with 403", async () => {
+    for (const who of [w.riderA, w.driver1]) {
+      for (const route of staffRoutes()) {
+        const { method, url } = urlFor(route);
+        expect((await call(method, url, who.token, {})).statusCode, route).toBe(403);
+      }
+    }
+  });
+
+  it("let each role in only where it is listed (a fresh session per call)", async () => {
+    for (const role of ["FINANCE", "INVESTOR", "ADMIN"] as const) {
+      for (const route of staffRoutes()) {
+        const { method, url } = urlFor(route);
+        const token = role === "ADMIN" ? w.admin.token : await portalToken(role);
+        const status = (await call(method, url, token, {})).statusCode;
+        if (STAFF_ROLES[route]!.includes(role)) expect([401, 403], `${role} ${route}`).not.toContain(status);
+        else expect(status, `${role} ${route}`).toBe(403);
+      }
+    }
+  });
+
+  it("portal sessions never open admin, rider or driver routes", async () => {
+    const tokens = [await portalToken("FINANCE"), await portalToken("INVESTOR")];
+    for (const token of tokens) {
+      for (const route of Object.keys(ROUTE_ACCESS).filter((r) => !["public", "staff"].includes(ROUTE_ACCESS[r]!))) {
+        const { method, url } = urlFor(route);
+        expect((await call(method, url, token, {})).statusCode, route).toBe(401);
+      }
     }
   });
 });

@@ -23,6 +23,16 @@ import { investorMaskingOn, maskPayload } from "./lib/investor";
 
 const API_URL = (import.meta.env.VITE_API_URL ?? "http://localhost:3000").replace(/\/$/, "");
 
+/**
+ * Where the analytics pages (Overview, Supply & demand, Cancellations) read
+ * from: the admin routes, or for the investor the /investor routes, which
+ * give the same numbers with nothing personal. App.tsx sets it by role.
+ */
+let analyticsBase: "/admin" | "/investor" = "/admin";
+export function setAnalyticsBase(base: "/admin" | "/investor"): void {
+  analyticsBase = base;
+}
+
 /** GET with the session token (the dashboard's many reads). */
 function get<T>(token: string, path: string): Promise<T> {
   return request<T>(path, {}, token);
@@ -64,8 +74,8 @@ export class ApiError extends Error {
 }
 
 /**
- * Admin sessions (10-minute access tokens, renewed while in use; an idle
- * hour or 12 hours in total end them — decided by the server). The signed-in
+ * Admin sessions (10-minute access tokens, renewed with the refresh token;
+ * the session lasts 30 days from its last use — decided by the server). The signed-in
  * session registers these so a request that meets an expired access token
  * renews it once and retries, and a session the server won't renew signs the
  * site out.
@@ -73,7 +83,8 @@ export class ApiError extends Error {
 export interface SessionHooks {
   /** The tokens as stored now: another tab of the site may have renewed them. */
   current: () => { accessToken: string; refreshToken: string | null } | null;
-  onRenewed: (tokens: { accessToken: string; refreshToken: string }) => void;
+  /** The new tokens, and the session's new end (30 days from now). */
+  onRenewed: (tokens: { accessToken: string; refreshToken: string; sessionExpiresAt?: string }) => void;
   onEnded: (message: string) => void;
 }
 
@@ -109,7 +120,7 @@ function renewAccessToken(): Promise<string | null> {
     if (!now?.refreshToken) return null;
     if (now.refreshToken !== startedWith) return now.accessToken;
     try {
-      const tokens = await request<{ accessToken: string; refreshToken: string }>("/auth/refresh", {
+      const tokens = await request<{ accessToken: string; refreshToken: string; sessionExpiresAt?: string }>("/auth/refresh", {
         method: "POST",
         body: JSON.stringify({ refreshToken: now.refreshToken }),
       });
@@ -121,8 +132,8 @@ function renewAccessToken(): Promise<string | null> {
       if (err instanceof ApiError && (err.status === 0 || err.status >= 500)) throw err;
       sessionHooks?.onEnded(
         err instanceof ApiError && err.code === "ADMIN_SESSION_ENDED"
-          ? "Your admin session has ended (sessions last at most 12 hours). Please sign in again."
-          : "You were signed out after an hour without activity. Please sign in again.",
+          ? "Your admin session has ended. Please sign in again."
+          : "You were signed out (after 30 days without using the site, or someone signed you out everywhere). Please sign in again.",
       );
       return null;
     }
@@ -134,8 +145,8 @@ function renewAccessToken(): Promise<string | null> {
 
 /**
  * Renews the session now, while someone is using the site (auth.tsx calls it
- * every few minutes of activity), so reading one screen for a long time
- * doesn't run out the server's idle hour. Never throws.
+ * every few minutes of activity), so the access token is always fresh and
+ * the 30 days count from the last use. Never throws.
  */
 export async function keepSessionAlive(): Promise<void> {
   await renewAccessToken().catch(() => null);
@@ -166,7 +177,10 @@ async function request<T>(path: string, init: RequestInit = {}, token?: string, 
   const text = await res.text();
   const body = text ? (JSON.parse(text) as unknown) : {};
 
-  if (res.status === 401 && token && !retried) {
+  // A portal session (finance, investor) isn't renewed: once the server ends it, sign out.
+  if (res.status === 401 && token?.startsWith("crp_")) {
+    sessionHooks?.onEnded("You were signed out (after 30 days without using the site, or the admin signed you out). Please sign in again.");
+  } else if (res.status === 401 && token && !retried) {
     const renewed = await renewAccessToken();
     if (renewed) return request<T>(path, init, renewed, true);
   }
@@ -208,7 +222,7 @@ export interface AuthUser {
   id: string;
   name: string;
   phone: string;
-  role: "RIDER" | "DRIVER" | "ADMIN";
+  role: "RIDER" | "DRIVER" | "ADMIN" | "FINANCE" | "INVESTOR";
 }
 
 export interface LoginResult {
@@ -874,7 +888,7 @@ export interface SupplyDemand {
   suggestion: string | null;
 }
 
-export const getSupplyDemand = (token: string, period: string) => get<SupplyDemand>(token, `/admin/supply-demand?${period}`);
+export const getSupplyDemand = (token: string, period: string) => get<SupplyDemand>(token, `${analyticsBase}/supply-demand?${period}`);
 
 export interface Cancellations {
   generatedAt: string;
@@ -908,7 +922,7 @@ export interface DriverCancelRow {
 }
 
 export const getCancellations = (token: string, period: string, who?: string) =>
-  get<Cancellations>(token, `/admin/cancellations?${period}${who ? `&who=${who}` : ""}`);
+  get<Cancellations>(token, `${analyticsBase}/cancellations?${period}${who && analyticsBase === "/admin" ? `&who=${who}` : ""}`);
 
 export interface PlacesActivity {
   generatedAt: string;
@@ -1474,7 +1488,7 @@ export interface Kpis {
   };
 }
 
-export const getKpis = (token: string, period: string) => get<Kpis>(token, `/admin/kpis?${period}`);
+export const getKpis = (token: string, period: string) => get<Kpis>(token, `${analyticsBase}/kpis?${period}`);
 
 export interface CommissionTerms {
   terms: { rateBps: number; waived: boolean; waivedFromDay: string | null; updatedAt: string | null; updatedBy: { id: string; name: string } | null };
@@ -1549,3 +1563,249 @@ export const getAdmins = (token: string) => get<{ admins: AdminAccount[] }>(toke
 
 export const renameAdmin = (token: string, id: string, name: string) =>
   request<{ admin: { id: string; name: string } }>(`/admin/admins/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ name }) }, token);
+
+// ── Finance and investor portals ─────────────────────────────────────────────
+
+export type PortalRole = "FINANCE" | "INVESTOR";
+
+export interface PortalLoginResult {
+  token: string;
+  user: { id: string; name: string; role: PortalRole };
+  sessionExpiresAt: string;
+  /** How long the session lasts after its last use (30). */
+  sessionDays: number;
+}
+
+/** Phone + password sign-in for the finance person and the investor. */
+export function portalLogin(phone: string, password: string): Promise<PortalLoginResult> {
+  return request("/portal/auth/login", { method: "POST", body: JSON.stringify({ phone, password }) });
+}
+
+/** Ends the portal session. Best effort. */
+export function portalLogout(token: string): Promise<unknown> {
+  return request("/portal/auth/logout", { method: "POST", body: "{}" }, token).catch(() => undefined);
+}
+
+/** The page someone opened, for the activity log. Never throws. */
+export function recordPageView(token: string, path: string): void {
+  void request("/activity/page-view", { method: "POST", body: JSON.stringify({ path }) }, token).catch(() => undefined);
+}
+
+export interface PortalUserRow {
+  id: string;
+  name: string;
+  phone: string;
+  role: PortalRole;
+  active: boolean;
+  disabledAt: string | null;
+  createdAt: string;
+  passwordSetAt: string;
+  lastSignInAt: string | null;
+  /** Browsers signed in now. */
+  activeSessions: number;
+}
+
+export const getPortalUsers = (token: string) => get<{ users: PortalUserRow[] }>(token, "/admin/portal-users");
+export const createPortalUser = (token: string, input: { name: string; phone: string; role: PortalRole; password: string }) =>
+  post<{ user: PortalUserRow }>(token, "/admin/portal-users", input);
+export const setPortalPassword = (token: string, id: string, password: string) =>
+  post<{ user: PortalUserRow }>(token, `/admin/portal-users/${encodeURIComponent(id)}/password`, { password });
+/** Ends every session of a portal user at once (they can sign in again). */
+export const signOutPortalUserEverywhere = (token: string, id: string) =>
+  post<{ ended: number }>(token, `/admin/portal-users/${encodeURIComponent(id)}/sign-out`, {});
+/** Ends every session of the signed-in admin's own account, this browser too. */
+export const signOutMeEverywhere = (token: string) => post<{ ended: number }>(token, "/admin/me/sign-out-everywhere", {});
+export const setPortalUserActive = (token: string, id: string, active: boolean) =>
+  post<{ user: PortalUserRow }>(token, `/admin/portal-users/${encodeURIComponent(id)}/${active ? "enable" : "disable"}`, {});
+
+// Finance
+
+export type FinanceEntryType = "OPENING" | "IN" | "OUT" | "TRANSFER" | "CORRECTION";
+export type FinanceMethod = "MOMO" | "BANK" | "CASH";
+export type FinanceFilePurpose = "RECEIPT" | "BALANCE_SCREENSHOT";
+
+export interface FinanceFileMeta {
+  id: string;
+  purpose: FinanceFilePurpose;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  createdAt: string;
+}
+
+export interface FinanceCheck {
+  accountId: string;
+  accountName: string;
+  typedPesewas: number;
+  expectedPesewas: number;
+  diffPesewas: number;
+  status: "ok" | "open" | "cleared";
+  clearedBySeq: number | null;
+  screenshot: FinanceFileMeta;
+}
+
+export interface FinanceEntry {
+  id: string;
+  seq: number;
+  type: FinanceEntryType;
+  account: { id: string; name: string };
+  toAccount: { id: string; name: string } | null;
+  amountPesewas: number;
+  amountInForcePesewas: number | null;
+  occurredAt: string;
+  createdAt: string;
+  category: string;
+  categoryLabel: string;
+  description: string;
+  counterparty: string;
+  method: FinanceMethod;
+  createdBy: { name: string; kind: string };
+  corrects: { id: string; seq: number | null } | null;
+  correctionReason: string | null;
+  correctionDeltaPesewas: number | null;
+  correctedBy: Array<{ id: string; seq: number }>;
+  checks: FinanceCheck[];
+  flagged: boolean;
+  receipts: FinanceFileMeta[];
+}
+
+export interface FinanceSummary {
+  generatedAt: string;
+  accounts: Array<{
+    id: string;
+    name: string;
+    holder: string;
+    opened: boolean;
+    balancePesewas: number | null;
+    expectedPesewas: number | null;
+    diffPesewas: number;
+    differenceText: string | null;
+    openFlags: number;
+    lastEntryAt: string | null;
+  }>;
+  totals: {
+    inPesewas: number;
+    outPesewas: number;
+    transferredPesewas: number;
+    outByCategory: Array<{ category: string; label: string; pesewas: number }>;
+    inByCategory: Array<{ category: string; label: string; pesewas: number }>;
+    entries: number;
+  };
+  mismatches: {
+    open: number;
+    missingPesewas: number;
+    extraPesewas: number;
+    list: Array<{ entryId: string; seq: number | null; accountId: string; accountName: string; diffPesewas: number; text: string | null }>;
+  };
+  categories: { in: Array<{ category: string; label: string }>; out: Array<{ category: string; label: string }> };
+}
+
+export interface FinanceEntryInput {
+  type: FinanceEntryType;
+  accountId: string;
+  toAccountId?: string | null;
+  amountPesewas: number;
+  occurredAt: string;
+  category?: string | null;
+  description?: string | null;
+  counterparty?: string | null;
+  method?: FinanceMethod | null;
+  receiptFileIds?: string[];
+  balances: Array<{ accountId: string; balancePesewas: number; screenshotFileId: string }>;
+  correctsId?: string | null;
+  correctionReason?: string | null;
+}
+
+/** `range`: "from=…&to=…", or "" for all time. */
+export const getFinanceSummary = (token: string, range: string) => get<FinanceSummary>(token, `/finance/summary${range ? `?${range}` : ""}`);
+export const getFinanceEntries = (token: string, query: string) => get<{ entries: FinanceEntry[] }>(token, `/finance/entries${query ? `?${query}` : ""}`);
+export const getFinanceEntry = (token: string, id: string) => get<{ entry: FinanceEntry }>(token, `/finance/entries/${encodeURIComponent(id)}`);
+export const submitFinanceEntry = (token: string, input: FinanceEntryInput) => post<{ entry: FinanceEntry }>(token, "/finance/entries", input);
+export const uploadFinanceFile = (token: string, input: { purpose: FinanceFilePurpose; fileName: string; dataBase64: string }) =>
+  post<{ file: FinanceFileMeta }>(token, "/finance/uploads", input);
+export const addFinanceAccount = (token: string, input: { name: string; holder: string }) =>
+  post<{ account: { id: string; name: string; holder: string } }>(token, "/admin/finance/accounts", input);
+
+export interface FinanceAlerts {
+  settings: { admins: boolean; investors: boolean; extraPhones: string[] };
+  updatedAt?: string | null;
+  updatedBy?: string | null;
+  recipients: Array<{ phone: string; label: string }>;
+}
+export const getFinanceAlerts = (token: string) => get<FinanceAlerts>(token, "/admin/finance/alerts");
+export const saveFinanceAlerts = (token: string, settings: FinanceAlerts["settings"]) =>
+  request<FinanceAlerts>("/admin/finance/alerts", { method: "PUT", body: JSON.stringify(settings) }, token);
+
+/**
+ * A receipt or screenshot's bytes, through the API (which checks the role
+ * and logs the view), as a blob the page can show or save.
+ */
+export async function fetchFinanceFile(token: string, id: string, download = false): Promise<Blob> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}/finance/files/${encodeURIComponent(id)}${download ? "?download=true" : ""}`, {
+      headers: { Authorization: `Bearer ${token}`, "X-CampusRide-Client": "admin" },
+    });
+  } catch {
+    throw new ApiError(noAnswerMessage("GET", "/finance/files"), 0);
+  }
+  if (!res.ok) throw new ApiError(res.status === 404 ? "File not found" : `Couldn't open the file (${res.status})`, res.status);
+  return res.blob();
+}
+
+// Investor
+
+export type FeedStatus = "searching" | "accepted" | "picked_up" | "completed" | "cancelled_rider" | "cancelled_driver" | "cancelled_admin" | "no_driver";
+
+export interface FeedRow {
+  ref: string;
+  requestedAt: string;
+  type: "LONE" | "SHARED";
+  booking: "LIVE" | "SCHEDULED";
+  pickup: string;
+  dropoff: string;
+  seats: number;
+  farePesewas: number | null;
+  fareFinal: boolean;
+  status: FeedStatus;
+  statusLabel: string;
+  driver: string | null;
+  times: { requested: string; accepted: string | null; driverArrived: string | null; pickedUp: string | null; completed: string | null; cancelled: string | null; noDriver: string | null };
+}
+
+export interface RequestsFeed {
+  day: string;
+  generatedAt: string;
+  total: number;
+  counts: Record<FeedStatus, number>;
+  statuses: Array<{ status: FeedStatus; label: string }>;
+  requests: FeedRow[];
+}
+
+export const getRequestsFeed = (token: string, day: string, status: FeedStatus | "") =>
+  get<RequestsFeed>(token, `/investor/requests?day=${day}${status ? `&status=${status}` : ""}`);
+
+// Activity log
+
+export type ActivityKind = "logins" | "pages" | "files" | "finance" | "users" | "actions";
+
+export interface ActivityRow {
+  id: string;
+  at: string;
+  actor: { id: string; name: string; kind: "admin" | "portal" | "other" | "unknown"; role: string | null };
+  action: string;
+  target: string;
+  targetPerson: string | null;
+  entrySeq: number | null;
+  reason: string | null;
+  ip: string | null;
+  userAgent: string | null;
+}
+
+export interface ActivityPage {
+  rows: ActivityRow[];
+  nextBefore: string | null;
+  people: Array<{ id: string; name: string; kind: "admin" | "portal"; role: string }>;
+}
+
+export const getActivity = (token: string, query: string) => get<ActivityPage>(token, `/admin/activity${query ? `?${query}` : ""}`);

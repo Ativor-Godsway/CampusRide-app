@@ -105,16 +105,34 @@ export const config = {
   adminPhoneAllowlist: parsePhoneList(process.env.ADMIN_PHONE_ALLOWLIST),
   /**
    * Admin sessions (services/auth/authService.ts): the admin site holds a
-   * 10-minute access token, renewed while it's in use (the site renews in
-   * the background while someone is clicking or typing); an hour without
-   * activity signs it out, and nothing lasts past 12 hours from the login.
-   * Rider and driver sessions are unchanged.
+   * 10-minute access token, renewed with a single-use refresh token. Each
+   * renewal (each use of the site) keeps the session for another
+   * ADMIN_SESSION_DAYS (30): it ends only after that long unused, on
+   * sign-out, "Sign out everywhere", or when the number leaves the
+   * allowlist. Rider and driver sessions are unchanged.
    */
   adminSession: {
     accessTokenMinutes: Math.min(60, positive("ADMIN_ACCESS_TOKEN_MINUTES", 10)),
-    idleMinutes: Math.min(240, positive("ADMIN_IDLE_MINUTES", 60)),
-    maxHours: Math.min(24, positive("ADMIN_SESSION_MAX_HOURS", 12)),
+    days: Math.min(90, positive("ADMIN_SESSION_DAYS", 30)),
   },
+  /**
+   * Finance and investor portal sessions (services/portal/sessions.ts): a
+   * phone + password sign-in that stays for PORTAL_SESSION_DAYS (30) after
+   * it was last used, renewed on every use. Sign-out, "Sign out everywhere",
+   * a password reset or turning the account off end it at once.
+   */
+  portalSession: {
+    days: Math.min(90, positive("PORTAL_SESSION_DAYS", 30)),
+  },
+  /**
+   * The admin site's address, for the "Details:" link in finance alert texts
+   * (PORTAL_SITE_URL, e.g. https://finance.campusride.app). Defaults to the
+   * admin site on Render.
+   */
+  portalSiteUrl: (
+    process.env.PORTAL_SITE_URL ||
+    ((process.env.NODE_ENV ?? "development") === "production" ? "https://campusride-admin.onrender.com" : "http://localhost:5173")
+  ).replace(/\/$/, ""),
   /**
    * Admin passkeys (services/auth/passkeys.ts): Face ID / Touch ID sign-in
    * to the admin site. A passkey belongs to one site address (the RP ID),

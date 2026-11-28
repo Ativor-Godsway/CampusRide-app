@@ -23,6 +23,8 @@ Nothing here touches production. The scripts refuse the production database (`ep
 | Driver: Yaw Staging (Silver Toyota Vitz) | +233 99 000 0011 | 99 000 0011 |
 | Driver: Abena Staging (Red Kia Picanto) | +233 99 000 0012 | 99 000 0012 |
 | Admin: Admin Staging | +233 99 000 0021 | 99 000 0021 |
+| Finance: Bill Staging (password, not a code) | +233 99 000 0031 | on the admin site: `+233 99 000 0031` |
+| Investor: Isaac Staging (password, not a code) | +233 99 000 0041 | on the admin site: `+233 99 000 0041` |
 
 No Ghanaian network uses +233 99. The `+233099…` numbers the fake-request simulator uses can't be typed into the apps' phone field, because the field drops a leading 0.
 
@@ -504,3 +506,122 @@ Every request records its step in `Ride.movingStep`, for analysis.
 ```sh
 npm run staging:fake-requests:cleanup
 ```
+
+## Finance and investor portals (`investor-finance-portals`)
+
+Bill (FINANCE) records money; Isaac (INVESTOR) reads the requests feed,
+analytics and finance. Both sign in on the admin site with a phone number and
+a **password**. What each role may do is in
+[docs/runbooks/finance-investor-portals.md](docs/runbooks/finance-investor-portals.md).
+
+### Deploy it
+
+```sh
+npm run staging:deploy -- investor-finance-portals
+```
+
+That applies the migration `20261130120000_finance_investor_portals` to the
+staging database. Then wake Render:
+
+```sh
+npm run staging:wake
+```
+
+Then the test data: Bill and Isaac, eight sample finance entries (one flagged
+GH₵50 missing), and a week of ride request history for the feed. Safe to run
+again: it resets the two passwords to what is in `.env.staging`, and adds the
+entries and history only once.
+
+```sh
+npm run staging:accounts
+```
+
+```sh
+npm run staging:portals
+```
+
+**The passwords** are made at random the first time and kept only in the
+gitignored `apps/server/.env.staging` (this repository is public). Show them
+with:
+
+```sh
+grep -E "STAGING_(FINANCE|INVESTOR)_PASSWORD" apps/server/.env.staging
+```
+
+Run the admin site against staging:
+
+```sh
+npm run staging:admin
+```
+
+Open http://localhost:5173. To try each role in turn, sign out between them
+(or use a private window for the second one).
+
+### Bill (finance)
+
+1. "Finance or investor? Sign in with a password". Number `+233 99 000 0031`,
+   the finance password.
+2. Only **Finance** is in the menu. Typing http://localhost:5173/rides in the
+   address bar comes straight back to Finance.
+3. The top: Main account and Operations float, each with its balance and "the
+   books say". The float card is outlined in red with "1 open mismatch"; the
+   red banner names entry **#7** (taxi, GH₵50 missing).
+4. **New entry → Money out**, GH₵20, Driver top-ups, "Test top-up", paid to
+   "Driver 2", MoMo, a photo as the receipt, balance left **GH₵4,710**, a
+   screenshot. Review, then Submit for good. It shows **Matches**.
+5. Open entry #7 → **Correct this entry**: right amount GH₵100, reason
+   "typo in the balance", balance left **GH₵4,710**, a screenshot. Submit:
+   it matches, and #7 now says "cleared by correction"; the banner goes.
+6. Another **Money out** of GH₵10 with the balance typed wrong (GH₵4,600):
+   it comes back red, "GH₵100 missing", and stays red. It clears only with a
+   correction whose own balance matches the books (here GH₵4,700).
+7. **Transfer**: Main → Float needs a balance and a screenshot for both.
+8. There is no edit or delete anywhere.
+9. Close the tab and open the site again (even days later): still signed in.
+   A session lasts 30 days after it was last used.
+
+### Isaac (investor)
+
+1. Sign in with `+233 99 000 0041` and the investor password.
+2. Menu: Requests, Overview, Supply & demand, Cancellations, Finance. Nothing
+   else opens.
+3. **Requests**: today's and (pick a day) the past week's requests: time,
+   pickup → drop-off, seats, fare, type, what happened, and the stage times.
+   Drivers are "Driver 1", "Driver 2". No names, numbers or map points. Filter
+   by "What happened". It refreshes every 15 seconds: run
+   `npm run staging:fake-requests -- --count 3 --minutes 1 --open-now` and
+   watch them appear.
+4. **Overview / Supply & demand / Cancellations**: the admin's charts, with no
+   settings or buttons, and no list of cancelled rides. (The KPIs leave out
+   test accounts, and on staging every account is a test account, so most
+   numbers are 0 there; the requests feed keeps them on staging.)
+5. **Finance**: everything Bill sees, read-only: no "New entry", no
+   "Correct". Open a receipt and a screenshot; Download works.
+
+### You (admin)
+
+1. Sign in as Admin Staging as usual. New in the menu: **Requests feed**,
+   **Finance**, **Activity log**.
+2. Settings → **Portal users**: Bill and Isaac with their numbers, when
+   they last signed in and on how many browsers. Add one, "Set a new
+   password" (their open sessions end at once), **Sign out everywhere** (their
+   open tabs go to the sign-in page on their next click; they can sign in
+   again), "Turn off" (they can't sign in), "Turn on".
+3. Settings → **Finance alerts**: who gets the text. Staging normally sends no
+   SMS; with SMS on, each entry texts e.g. "CampusRide MISMATCH: GHS 100 out -
+   Transport. Operations float balance GHS 4,800 (GHS 50 missing). Details: …".
+4. **Activity log**: every sign-in (and wrong password), sign-out, page
+   opened, file opened or downloaded, entry, and admin change, with IP and
+   device. Filter by person, kind and dates.
+5. Finance → **Add an account**; it waits for its opening balance.
+6. Settings → Admin users → **Your sessions → Sign out everywhere**: this tab
+   and every other browser you're signed in on go to the sign-in page at once.
+7. The sign-in page says you stay signed in for 30 days after you last use
+   the site; reopen it tomorrow and you're still in.
+
+### Clean up
+
+Finance entries can't be deleted (that's the point), so staging keeps them.
+The seeded request history rides are marked with the pickup note
+`staging-history` (never shown to anyone), so they can be found later.
+
