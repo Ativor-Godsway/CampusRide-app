@@ -19,7 +19,7 @@ import {
   zoneNames,
 } from "../services/admin/facts";
 import { median, onlineMsByHourOfDay, ratio, supplySuggestion, zoneVerdicts } from "../services/admin/metrics";
-import { accraHour, accraWeekday, periodKey, weekEarlier } from "../services/admin/period";
+import { accraHour, accraWeekday, periodKey, weekEarlier, type Period } from "../services/admin/period";
 import { RIDE_ROW_SELECT, listPhone, rideRow } from "../services/admin/rows";
 import { periodOr400 } from "./adminDashboard";
 
@@ -319,71 +319,7 @@ export function registerAdminInsightRoutes(app: FastifyInstance, prisma: PrismaC
     if (!(await requireAdmin(request, reply))) return;
     const p = periodOr400(request.query, reply);
     if (!p) return;
-    const body = await cached(`supply:${periodKey(p)}`, async () => {
-      const now = new Date();
-      const [requests, previous, trips, sessions, zones] = await Promise.all([
-        loadRequests(prisma, p),
-        prisma.ride.count({ where: { createdAt: { gte: weekEarlier(p).from, lt: weekEarlier(p).to }, isReviewDemo: false } }),
-        loadCompletedTrips(prisma, p),
-        loadSessions(prisma, p),
-        zoneNames(prisma),
-      ]);
-      const matched = requests.filter(gotDriver);
-      const waits = matched.map((r) => gotDriverAt(r)!.getTime() - r.createdAt.getTime()).filter((ms) => ms >= 0);
-      const misses = requests.filter(noDriverFound);
-
-      const heatMisses = Array.from({ length: 7 }, () => new Array<number>(24).fill(0));
-      const heatAll = Array.from({ length: 7 }, () => new Array<number>(24).fill(0));
-      const hourly = new Array<number>(24).fill(0);
-      for (const r of requests) {
-        const day = accraWeekday(r.createdAt);
-        const hour = accraHour(r.createdAt);
-        heatAll[day]![hour]! += 1;
-        hourly[hour]! += 1;
-        if (noDriverFound(r)) heatMisses[day]![hour]! += 1;
-      }
-      const onlineMs = onlineMsByHourOfDay(sessions, p, now);
-
-      const verdictInput = {
-        requests: requests.map((r) => ({ zoneId: r.pickupZoneId, createdAt: r.createdAt, noDriver: noDriverFound(r) })),
-        completedTripTimes: trips.map((t) => t.createdAt),
-        onlineMsByHour: onlineMs,
-      };
-      const verdicts = zoneVerdicts(verdictInput);
-
-      const perZone = new Map<string, typeof requests>();
-      for (const r of requests) perZone.set(r.pickupZoneId, [...(perZone.get(r.pickupZoneId) ?? []), r]);
-      const zoneRows = [...perZone.entries()]
-        .map(([zoneId, rows]) => {
-          const got = rows.filter(gotDriver);
-          const v = verdicts.get(zoneId);
-          return {
-            zoneId,
-            name: zones.get(zoneId) ?? "Unknown zone",
-            requests: rows.length,
-            noDriver: rows.filter(noDriverFound).length,
-            medianTimeToDriverMs: median(got.map((r) => gotDriverAt(r)!.getTime() - r.createdAt.getTime()).filter((ms) => ms >= 0)),
-            need: v?.need ?? 0,
-            window: v?.worst?.label ?? null,
-            windows: (v?.windows ?? []).map((w) => ({ label: w.label, requests: w.requests, noDriver: w.noDriver, need: w.need })),
-          };
-        })
-        .sort((a, b) => b.requests - a.requests);
-
-      return {
-        generatedAt: now.toISOString(),
-        requests: requests.length,
-        previousRequests: previous,
-        gotDriver: matched.length,
-        gotDriverRate: ratio(matched.length, requests.length),
-        medianTimeToDriverMs: median(waits),
-        noDriver: misses.length,
-        heat: { noDriver: heatMisses, requests: heatAll },
-        hourly: { requests: hourly, driverHours: onlineMs.map((ms) => ms / 3_600_000) },
-        zones: zoneRows,
-        suggestion: supplySuggestion(verdictInput, verdicts),
-      };
-    });
+    const body = await supplyDemandBody(prisma, p);
     return reply.send(body);
   });
 
@@ -397,47 +333,7 @@ export function registerAdminInsightRoutes(app: FastifyInstance, prisma: PrismaC
     const p = periodOr400(request.query, reply);
     if (!p) return;
     const who = (request.query as { who?: (typeof WHO)[number] }).who ?? null;
-    const body = await cached(`cancellations:${periodKey(p)}`, async () => {
-      const requests = await loadRequests(prisma, p);
-      const cancelled = requests.filter((r) => cancelledBy(r) !== null);
-      const byWho = { rider: 0, driver: 0, system: 0 };
-      const reasons = new Map<string, { reason: string; label: string; count: number }>();
-      const byHour = new Array<number>(24).fill(0);
-      let afterMatch = 0;
-      for (const r of cancelled) {
-        byWho[cancelledBy(r)!] += 1;
-        byHour[accraHour(r.createdAt)]! += 1;
-        if (r.matchedAt || r.driverId) afterMatch += 1;
-        const key = r.riderCancelReason ?? r.cancelReason ?? "UNKNOWN";
-        const label = r.riderCancelReason
-          ? RIDER_CANCEL_REASON_LABELS[r.riderCancelReason as keyof typeof RIDER_CANCEL_REASON_LABELS]
-          : SYSTEM_CANCEL_LABELS[r.cancelReason ?? ""] ?? "Not recorded";
-        const entry = reasons.get(key) ?? { reason: key, label, count: 0 };
-        entry.count += 1;
-        reasons.set(key, entry);
-      }
-      const [rows, driverCancels] = await Promise.all([
-        prisma.ride.findMany({
-          where: { id: { in: cancelled.map((r) => r.id).slice(-500) } },
-          select: RIDE_ROW_SELECT,
-          orderBy: { createdAt: "desc" },
-        }),
-        loadDriverCancels(prisma, p),
-      ]);
-      return {
-        generatedAt: new Date().toISOString(),
-        cancellations: cancelled.length,
-        requests: requests.length,
-        rate: ratio(cancelled.length, requests.length),
-        byWho,
-        beforeMatch: cancelled.length - afterMatch,
-        afterMatch,
-        byHour,
-        reasons: [...reasons.values()].sort((a, b) => b.count - a.count),
-        rides: rows.map(rideRow),
-        driverCancels,
-      };
-    });
+    const body = await cancellationsBody(prisma, p);
     return reply.send(who ? { ...body, rides: body.rides.filter((r) => r.cancelledBy === who) } : body);
   });
 
@@ -500,5 +396,119 @@ export function registerAdminInsightRoutes(app: FastifyInstance, prisma: PrismaC
       };
     });
     return reply.send(body);
+  });
+}
+
+/** Supply & demand for a period (cached a minute): the admin page and the investor portal. */
+export function supplyDemandBody(prisma: PrismaClient, p: Period) {
+  return cached(`supply:${periodKey(p)}`, async () => {
+    const now = new Date();
+    const [requests, previous, trips, sessions, zones] = await Promise.all([
+      loadRequests(prisma, p),
+      prisma.ride.count({ where: { createdAt: { gte: weekEarlier(p).from, lt: weekEarlier(p).to }, isReviewDemo: false } }),
+      loadCompletedTrips(prisma, p),
+      loadSessions(prisma, p),
+      zoneNames(prisma),
+    ]);
+    const matched = requests.filter(gotDriver);
+    const waits = matched.map((r) => gotDriverAt(r)!.getTime() - r.createdAt.getTime()).filter((ms) => ms >= 0);
+    const misses = requests.filter(noDriverFound);
+
+    const heatMisses = Array.from({ length: 7 }, () => new Array<number>(24).fill(0));
+    const heatAll = Array.from({ length: 7 }, () => new Array<number>(24).fill(0));
+    const hourly = new Array<number>(24).fill(0);
+    for (const r of requests) {
+      const day = accraWeekday(r.createdAt);
+      const hour = accraHour(r.createdAt);
+      heatAll[day]![hour]! += 1;
+      hourly[hour]! += 1;
+      if (noDriverFound(r)) heatMisses[day]![hour]! += 1;
+    }
+    const onlineMs = onlineMsByHourOfDay(sessions, p, now);
+
+    const verdictInput = {
+      requests: requests.map((r) => ({ zoneId: r.pickupZoneId, createdAt: r.createdAt, noDriver: noDriverFound(r) })),
+      completedTripTimes: trips.map((t) => t.createdAt),
+      onlineMsByHour: onlineMs,
+    };
+    const verdicts = zoneVerdicts(verdictInput);
+
+    const perZone = new Map<string, typeof requests>();
+    for (const r of requests) perZone.set(r.pickupZoneId, [...(perZone.get(r.pickupZoneId) ?? []), r]);
+    const zoneRows = [...perZone.entries()]
+      .map(([zoneId, rows]) => {
+        const got = rows.filter(gotDriver);
+        const v = verdicts.get(zoneId);
+        return {
+          zoneId,
+          name: zones.get(zoneId) ?? "Unknown zone",
+          requests: rows.length,
+          noDriver: rows.filter(noDriverFound).length,
+          medianTimeToDriverMs: median(got.map((r) => gotDriverAt(r)!.getTime() - r.createdAt.getTime()).filter((ms) => ms >= 0)),
+          need: v?.need ?? 0,
+          window: v?.worst?.label ?? null,
+          windows: (v?.windows ?? []).map((w) => ({ label: w.label, requests: w.requests, noDriver: w.noDriver, need: w.need })),
+        };
+      })
+      .sort((a, b) => b.requests - a.requests);
+
+    return {
+      generatedAt: now.toISOString(),
+      requests: requests.length,
+      previousRequests: previous,
+      gotDriver: matched.length,
+      gotDriverRate: ratio(matched.length, requests.length),
+      medianTimeToDriverMs: median(waits),
+      noDriver: misses.length,
+      heat: { noDriver: heatMisses, requests: heatAll },
+      hourly: { requests: hourly, driverHours: onlineMs.map((ms) => ms / 3_600_000) },
+      zones: zoneRows,
+      suggestion: supplySuggestion(verdictInput, verdicts),
+    };
+  });
+}
+
+/** Cancellations in a period (cached a minute): the admin page; the investor portal takes its counts only. */
+export function cancellationsBody(prisma: PrismaClient, p: Period) {
+  return cached(`cancellations:${periodKey(p)}`, async () => {
+    const requests = await loadRequests(prisma, p);
+    const cancelled = requests.filter((r) => cancelledBy(r) !== null);
+    const byWho = { rider: 0, driver: 0, system: 0 };
+    const reasons = new Map<string, { reason: string; label: string; count: number }>();
+    const byHour = new Array<number>(24).fill(0);
+    let afterMatch = 0;
+    for (const r of cancelled) {
+      byWho[cancelledBy(r)!] += 1;
+      byHour[accraHour(r.createdAt)]! += 1;
+      if (r.matchedAt || r.driverId) afterMatch += 1;
+      const key = r.riderCancelReason ?? r.cancelReason ?? "UNKNOWN";
+      const label = r.riderCancelReason
+        ? RIDER_CANCEL_REASON_LABELS[r.riderCancelReason as keyof typeof RIDER_CANCEL_REASON_LABELS]
+        : SYSTEM_CANCEL_LABELS[r.cancelReason ?? ""] ?? "Not recorded";
+      const entry = reasons.get(key) ?? { reason: key, label, count: 0 };
+      entry.count += 1;
+      reasons.set(key, entry);
+    }
+    const [rows, driverCancels] = await Promise.all([
+      prisma.ride.findMany({
+        where: { id: { in: cancelled.map((r) => r.id).slice(-500) } },
+        select: RIDE_ROW_SELECT,
+        orderBy: { createdAt: "desc" },
+      }),
+      loadDriverCancels(prisma, p),
+    ]);
+    return {
+      generatedAt: new Date().toISOString(),
+      cancellations: cancelled.length,
+      requests: requests.length,
+      rate: ratio(cancelled.length, requests.length),
+      byWho,
+      beforeMatch: cancelled.length - afterMatch,
+      afterMatch,
+      byHour,
+      reasons: [...reasons.values()].sort((a, b) => b.count - a.count),
+      rides: rows.map(rideRow),
+      driverCancels,
+    };
   });
 }

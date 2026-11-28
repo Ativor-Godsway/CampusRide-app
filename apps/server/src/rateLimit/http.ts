@@ -2,6 +2,7 @@ import type { FastifyInstance, onRequestHookHandler } from "fastify";
 import { config } from "../config";
 import { isDevLoopbackExempt } from "../lib/security";
 import { requireAuth } from "../middleware/auth";
+import { requireStaff } from "../middleware/staff";
 import { limiter, type LimitCheck } from "./limiter";
 import { RULES, type LimitRule } from "./rules";
 import { clientIpForLimits, logClientIpCheckOnce, sendRateLimited } from "./reply";
@@ -55,7 +56,9 @@ export function installRateLimits(app: FastifyInstance): void {
     if (limits === false) return;
 
     const existing = route.onRequest === undefined ? [] : [route.onRequest].flat();
-    const signedIn = existing.includes(requireAuth as onRequestHookHandler);
+    // requireStaff: admins and portal users (finance, investor), by their id.
+    const signedIn =
+      existing.includes(requireAuth as onRequestHookHandler) || existing.includes(requireStaff as onRequestHookHandler);
     const extra = limits?.user ?? [];
     const countDefault = limits?.userDefault !== false;
 
@@ -63,8 +66,8 @@ export function installRateLimits(app: FastifyInstance): void {
       if (isDevLoopbackExempt(request.ip, config.nodeEnv)) return;
       const checks: LimitCheck[] = [];
       if (signedIn) {
-        const userId = request.user?.userId;
-        if (!userId) return; // requireAuth has already answered
+        const userId = request.user?.userId ?? request.staff?.id;
+        if (!userId) return; // requireAuth / requireStaff has already answered
         if (countDefault) checks.push({ rule: RULES.userDefault, subject: userId });
         for (const rule of extra) checks.push({ rule, subject: userId });
       } else {

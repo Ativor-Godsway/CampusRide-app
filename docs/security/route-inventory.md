@@ -253,6 +253,47 @@ See [admin-and-secrets.md](admin-and-secrets.md).
 | `GET /admin/safety` | Yes | ADMIN | Open SOS (any date) and the period's handled ones, SOS from before records, 1–2 star ratings. Cached 60 s per period. | account default |
 | `POST /admin/sos/:id/handle` | Yes | ADMIN | Marks an SOS handled with a required note; once. Audit-logged (`sos.handle`). | account default; plus 60 changes / 15 min |
 
+## Finance and investor portals
+
+Portal users (the finance person, role FINANCE; the investor, role INVESTOR)
+are not accounts in the apps: they are `PortalUser` rows created by an admin,
+signing in with a phone number and a password. Their session token
+(`crp_…`, stored only as a SHA-256) is checked against the database on every
+request and ends after `PORTAL_IDLE_MINUTES` (30) without activity,
+`PORTAL_SESSION_MAX_HOURS` (12) after signing in, on sign-out, or when an
+admin resets the password or turns the account off. It opens no rider,
+driver or admin route (401 there). "Staff" routes take a portal session or
+an admin's access token; the roles listed are enforced by
+`middleware/staff.ts`, and riders and drivers get 403. Every sign-in (right
+or wrong), sign-out, page view, file view and entry is in the activity log.
+
+| Route | Login | Roles | Ownership rule / what protects it | Rate limit |
+|---|---|---|---|---|
+| `POST /portal/auth/login` | No | — | Phone + password; the same answer for a wrong number or a wrong password (one scrypt check either way). A turned-off account is refused. Every attempt is logged. | per number: 8 / 15 min; per IP: 40 / 15 min; IP backstop |
+| `POST /portal/auth/logout` | Yes | FINANCE, INVESTOR | Ends the caller's own session. | account default |
+| `POST /portal/auth/keepalive` | Yes | FINANCE, INVESTOR | Restarts the caller's own idle clock. | account default |
+| `GET /portal/me` | Yes | FINANCE, INVESTOR | The caller's own name and role. | account default |
+| `GET /finance/summary` | Yes | ADMIN, FINANCE, INVESTOR | Balances per account, totals for a range, open mismatches. No personal data about riders or drivers. | account default |
+| `GET /finance/entries` | Yes | ADMIN, FINANCE, INVESTOR | Entries with their balance checks and file names (never file bytes). | account default |
+| `GET /finance/entries/:id` | Yes | ADMIN, FINANCE, INVESTOR | One entry. | account default |
+| `GET /finance/files/:id` | Yes | ADMIN, FINANCE, INVESTOR | A receipt or balance screenshot's bytes (`no-store`, sandboxed). An upload not yet on an entry: only its uploader (404 otherwise). Logged as `file.open` / `file.download`. | account default |
+| `POST /finance/uploads` | Yes | ADMIN, FINANCE | One image or PDF (≤ 6 MB, type from its first bytes), kept unattached until used in an entry by the same person. | 120 / hour |
+| `POST /finance/entries` | Yes | ADMIN, FINANCE | Submits a locked entry (no route edits or deletes one; database triggers refuse it). Files must be the caller's own unused uploads. Sends the alert text. | 40 / 15 min |
+| `GET /investor/requests` | Yes | ADMIN, INVESTOR | One day's ride requests: place names, seats, fare, type, outcome, stage times, "Driver N" codes. No names, phones, plates, GPS points, notes or ids; `privacyGuard` refuses an answer with a personal field. | account default |
+| `GET /investor/kpis` | Yes | ADMIN, INVESTOR | The Overview KPIs (aggregates only). | account default |
+| `GET /investor/supply-demand` | Yes | ADMIN, INVESTOR | Supply & demand (aggregates and zone names). | account default |
+| `GET /investor/cancellations` | Yes | ADMIN, INVESTOR | Cancellation counts and reasons, without the list of rides. | account default |
+| `POST /activity/page-view` | Yes | ADMIN, FINANCE, INVESTOR | Records the page the caller opened (path only, no query). | account default |
+| `GET /admin/portal-users` | Yes | ADMIN | Portal users with their full numbers, and when each last signed in. | account default |
+| `POST /admin/portal-users` | Yes | ADMIN | Creates a FINANCE or INVESTOR user with a password (≥ 10 characters). Logged. | account default; plus 60 changes / 15 min |
+| `POST /admin/portal-users/:id/password` | Yes | ADMIN | Sets a new password and ends all their sessions. Logged. | account default; plus 60 changes / 15 min |
+| `POST /admin/portal-users/:id/disable` | Yes | ADMIN | Turns the account off and ends all its sessions. Logged. | account default; plus 60 changes / 15 min |
+| `POST /admin/portal-users/:id/enable` | Yes | ADMIN | Turns it back on. Logged. | account default; plus 60 changes / 15 min |
+| `POST /admin/finance/accounts` | Yes | ADMIN | Adds a finance account (its opening balance is an entry). Logged. | account default; plus 60 changes / 15 min |
+| `GET /admin/finance/alerts` | Yes | ADMIN | Who gets the finance alert texts, with their numbers. | account default |
+| `PUT /admin/finance/alerts` | Yes | ADMIN | Changes who gets them. Logged. | account default; plus 60 changes / 15 min |
+| `GET /admin/activity` | Yes | ADMIN | The activity log: sign-ins, sign-outs, pages, files, entries, portal-user changes, every admin change; with IP and device; by person, date and kind. | account default |
+
 ## Socket.io
 
 One connection per app, on the same address as the API. Tested in

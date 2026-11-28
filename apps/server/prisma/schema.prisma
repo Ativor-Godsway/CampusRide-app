@@ -1535,3 +1535,217 @@ model ScheduleSetting {
   /// User.id of the admin who last changed it.
   updatedBy             String?
 }
+
+// ─── Finance and investor portals (2026-11-30) ─────────────────────────────
+
+/// The two kinds of portal account. Admins stay User rows with role ADMIN.
+enum PortalRole {
+  /// Records money in and out (the finance pages only).
+  FINANCE
+  /// Read-only: the requests feed, analytics and finance.
+  INVESTOR
+}
+
+/// Someone who signs in to the admin site with a phone number and a
+/// password, never a phone code: the finance person and the investor.
+/// Separate from User on purpose: their number may also be a rider's, and
+/// no rider or driver route can ever accept their session. Created, given
+/// a password and disabled only by an admin (Settings → Portal users).
+model PortalUser {
+  id            String     @id @default(cuid())
+  name          String     @db.VarChar(60)
+  /// Canonical "+233XXXXXXXXX", unique among portal users.
+  phone         String     @unique @db.VarChar(20)
+  role          PortalRole
+  /// scrypt hash (services/auth/password.ts), never the password.
+  passwordHash  String     @db.VarChar(255)
+  passwordSetAt DateTime
+  /// Set by an admin: no sign-in, every session ended. Null = active.
+  disabledAt    DateTime?
+  createdAt     DateTime   @default(now())
+  /// User.id of the admin who created it.
+  createdBy     String
+  updatedAt     DateTime   @updatedAt
+
+  sessions PortalSession[]
+}
+
+/// One sign-in of a portal user. The browser holds a random token; only its
+/// SHA-256 is stored. It ends after PORTAL_IDLE_MINUTES without activity,
+/// PORTAL_SESSION_MAX_HOURS after signing in, on sign-out, or when an admin
+/// resets the password or disables the account.
+model PortalSession {
+  id           String    @id @default(cuid())
+  portalUserId String
+  tokenHash    String    @unique @db.VarChar(64)
+  createdAt    DateTime  @default(now())
+  lastActiveAt DateTime
+  /// The hard end, whatever the activity.
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  ip           String?   @db.VarChar(64)
+  userAgent    String?   @db.VarChar(512)
+
+  user PortalUser @relation(fields: [portalUserId], references: [id], onDelete: Cascade)
+
+  @@index([portalUserId])
+}
+
+/// A money account the finance pages track: "Main account", "Operations
+/// float", and any an admin adds. Its first entry is its opening balance.
+model FinanceAccount {
+  id          String   @id @default(cuid())
+  name        String   @unique @db.VarChar(60)
+  /// Who holds it, in words ("Owner", "Bill, GCB").
+  holder      String   @db.VarChar(120)
+  createdAt   DateTime @default(now())
+  /// User.id of the admin who added it (null for the two the migration adds).
+  createdBy   String?
+  /// Order on the page.
+  position    Int      @default(0)
+
+  entries   FinanceEntry[]        @relation("FinanceEntryAccount")
+  transfersIn FinanceEntry[]      @relation("FinanceEntryToAccount")
+  checks    FinanceBalanceCheck[]
+}
+
+enum FinanceEntryType {
+  /// An account's starting balance, with a screenshot.
+  OPENING
+  IN
+  OUT
+  /// From one account to another (Main → Float).
+  TRANSFER
+  /// Fixes an earlier entry: its right amount, a reason, and fresh balances.
+  CORRECTION
+}
+
+enum FinanceCategory {
+  DRIVER_TOP_UPS
+  MARKETING
+  REGISTRATION_LEGAL
+  SERVERS_APPS
+  TRANSPORT
+  OTHER
+  /// Money in: the investor's payments.
+  INVESTMENT
+  /// Money in: driver commission.
+  COMMISSION
+  /// Transfers, opening balances and corrections take the category of what they are.
+  TRANSFER
+  OPENING
+}
+
+enum FinanceMethod {
+  MOMO
+  BANK
+  CASH
+}
+
+/// One money movement, as the finance person submitted it. LOCKED: no route
+/// edits or deletes one, and database triggers refuse UPDATE and DELETE
+/// (migration 20261130120000). Mistakes are fixed with a CORRECTION entry
+/// pointing at the original; both stay.
+model FinanceEntry {
+  id                     String           @id @default(cuid())
+  /// Submission order, the order balances are checked in.
+  seq                    Int              @unique @default(autoincrement())
+  type                   FinanceEntryType
+  /// The account (a transfer's "from").
+  accountId              String
+  /// A transfer's "to".
+  toAccountId            String?
+  /// Pesewas, > 0 (a correction: the original's right amount, may be 0).
+  amountPesewas          Int
+  /// When the money moved (typed by the finance person).
+  occurredAt             DateTime
+  category               FinanceCategory
+  description            String           @db.VarChar(500)
+  /// Paid to / received from.
+  counterparty           String           @db.VarChar(120)
+  method                 FinanceMethod
+  /// CORRECTION: the entry it fixes, why, and the change it makes (pesewas,
+  /// signed: corrected amount − the amount in force before it).
+  correctsId             String?
+  correctionReason       String?          @db.VarChar(500)
+  correctionDeltaPesewas Int?
+  createdAt              DateTime         @default(now())
+  /// Who submitted it: a User.id (admin) or PortalUser.id, and their name then.
+  createdById            String
+  createdByKind          String           @db.VarChar(10)
+  createdByName          String           @db.VarChar(60)
+
+  account   FinanceAccount        @relation("FinanceEntryAccount", fields: [accountId], references: [id], onDelete: Restrict)
+  toAccount FinanceAccount?       @relation("FinanceEntryToAccount", fields: [toAccountId], references: [id], onDelete: Restrict)
+  corrects  FinanceEntry?         @relation("FinanceCorrection", fields: [correctsId], references: [id], onDelete: Restrict)
+  corrections FinanceEntry[]      @relation("FinanceCorrection")
+  checks    FinanceBalanceCheck[]
+  files     FinanceFile[]
+
+  @@index([occurredAt])
+  @@index([accountId])
+  @@index([correctsId])
+}
+
+/// The balance the finance person typed for one account after an entry,
+/// what the books say it should be, and the difference (typed − expected:
+/// negative = missing, positive = extra). Written once with the entry.
+model FinanceBalanceCheck {
+  id               String   @id @default(cuid())
+  entryId          String
+  accountId        String
+  typedPesewas     Int
+  expectedPesewas  Int
+  diffPesewas      Int
+  /// The screenshot of that balance.
+  screenshotFileId String   @unique
+
+  entry      FinanceEntry   @relation(fields: [entryId], references: [id], onDelete: Restrict)
+  account    FinanceAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  screenshot FinanceFile    @relation("FinanceCheckScreenshot", fields: [screenshotFileId], references: [id], onDelete: Restrict)
+
+  @@unique([entryId, accountId])
+  @@index([accountId])
+}
+
+enum FinanceFilePurpose {
+  RECEIPT
+  BALANCE_SCREENSHOT
+}
+
+/// A receipt or balance screenshot (image or PDF), stored in the database so
+/// it is never at a public address: every view goes through the API, which
+/// checks the role and writes it to the activity log. Uploaded first, then
+/// attached to the entry it was uploaded for; never changed after that.
+model FinanceFile {
+  id           String             @id @default(cuid())
+  purpose      FinanceFilePurpose
+  fileName     String             @db.VarChar(120)
+  mimeType     String             @db.VarChar(40)
+  sizeBytes    Int
+  sha256       String             @db.VarChar(64)
+  data         Bytes
+  uploadedById String
+  createdAt    DateTime           @default(now())
+  entryId      String?
+
+  entry FinanceEntry?        @relation(fields: [entryId], references: [id], onDelete: Restrict)
+  check FinanceBalanceCheck? @relation("FinanceCheckScreenshot")
+
+  @@index([entryId])
+  @@index([uploadedById, createdAt])
+}
+
+/// Who gets the SMS when an entry is submitted (Settings → Finance alerts).
+/// One row, id "finance-alerts"; no row = the defaults.
+model FinanceAlertSetting {
+  id         String   @id @default("finance-alerts")
+  /// Every ADMIN account on ADMIN_PHONE_ALLOWLIST.
+  admins     Boolean  @default(true)
+  /// Every active INVESTOR portal user.
+  investors  Boolean  @default(true)
+  /// More numbers (canonical +233…).
+  extraPhones String[] @default([])
+  updatedAt  DateTime @updatedAt
+  updatedBy  String?
+}

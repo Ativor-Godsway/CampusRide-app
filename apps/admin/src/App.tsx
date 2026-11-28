@@ -10,7 +10,9 @@ import { RideDetail } from "./pages/RideDetail";
 import { DriverDetail } from "./pages/DriverDetail";
 import { RiderDetail } from "./pages/RiderDetail";
 import { InvestorViewProvider, useInvestorView } from "./lib/useInvestorView";
-import { MOVED } from "./shell/nav";
+import { MOVED, allowedPath, homeFor } from "./shell/nav";
+import { recordPageView, setAnalyticsBase } from "./api";
+import { useSiteRole } from "./lib/role";
 
 // Pages other than the Overview load when first opened, so the first
 // screen arrives quickly on a phone.
@@ -27,6 +29,9 @@ const PlacesPage = lazy(() => import("./pages/Places").then((m) => ({ default: m
 const ScheduledPage = lazy(() => import("./pages/Scheduled").then((m) => ({ default: m.ScheduledPage })));
 const SafetyPage = lazy(() => import("./pages/Safety").then((m) => ({ default: m.SafetyPage })));
 const NotificationsPage = lazy(() => import("./pages/Notifications").then((m) => ({ default: m.NotificationsPage })));
+const RequestsFeedPage = lazy(() => import("./pages/RequestsFeed").then((m) => ({ default: m.RequestsFeedPage })));
+const FinancePage = lazy(() => import("./pages/Finance").then((m) => ({ default: m.FinancePage })));
+const ActivityPage = lazy(() => import("./pages/Activity").then((m) => ({ default: m.ActivityPage })));
 const SettingsPage = lazy(() => import("./pages/Settings").then((m) => ({ default: m.SettingsPage })));
 
 /** An old address that moved (/cash → /money), keeping its query. */
@@ -42,10 +47,26 @@ function Moved({ to }: { to: string }) {
   return null;
 }
 
+/** Sends someone to a page their role may open. */
+function Redirect({ to }: { to: string }) {
+  const { navigate } = useRouter();
+  useEffect(() => navigate(to, { replace: true }), [to, navigate]);
+  return null;
+}
+
 function Routes() {
   const { path } = useRouter();
-  if (MOVED[path]) return <Moved to={MOVED[path]} />;
+  const role = useSiteRole();
+  if (MOVED[path] && role === "ADMIN") return <Moved to={MOVED[path]} />;
+  // Each role lands only on its own pages (the server refuses the rest anyway).
+  if (!allowedPath(role, path)) return <Redirect to={homeFor(role)} />;
   switch (path) {
+    case "/requests":
+      return <RequestsFeedPage />;
+    case "/finance":
+      return <FinancePage />;
+    case "/activity":
+      return <ActivityPage />;
     case "/":
       return <OverviewPage />;
     case "/live":
@@ -91,6 +112,7 @@ function Routes() {
 /** A ride, driver or rider panel over whatever page is open (?ride=, ?driver=, ?rider=). */
 function DetailLayer() {
   const { path, search, navigate } = useRouter();
+  const role = useSiteRole();
   const ride = search.get("ride");
   const driver = search.get("driver");
   const rider = search.get("rider");
@@ -98,6 +120,8 @@ function DetailLayer() {
     (key: string) => navigate(withParams(path, search, { [key]: null })),
     [navigate, path, search],
   );
+  // The ride, driver and rider panels are admin data.
+  if (role !== "ADMIN") return null;
   if (ride) return <RideDetail id={ride} onClose={() => close("ride")} />;
   if (driver) return <DriverDetail id={driver} onClose={() => close("driver")} />;
   if (rider) return <RiderDetail id={rider} onClose={() => close("rider")} />;
@@ -125,6 +149,16 @@ export function App() {
 /** The shell and pages, remounted when investor view switches so every page fetches again (masked or not). */
 function Pages() {
   const { on } = useInvestorView();
+  const role = useSiteRole();
+  const { session } = useAuth();
+  const { path } = useRouter();
+  // The investor's analytics come from /investor routes: the same numbers, nothing personal.
+  setAnalyticsBase(role === "INVESTOR" ? "/investor" : "/admin");
+  const token = session?.accessToken ?? "";
+  // Every page opened goes in the activity log.
+  useEffect(() => {
+    if (token) recordPageView(token, path);
+  }, [token, path]);
   return (
     <Shell key={on ? "investor" : "normal"}>
       <Suspense fallback={<Loading />}>

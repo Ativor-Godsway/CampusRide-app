@@ -23,6 +23,7 @@ export interface NavItem {
 export const NAV: NavItem[] = [
   { path: "/", label: "Overview", icon: "overview", tab: true },
   { path: "/live", label: "Live", icon: "map", tab: true, group: "Operations" },
+  { path: "/requests", label: "Requests feed", icon: "list", group: "Operations" },
   { path: "/rides", label: "Rides", icon: "car", tab: true, group: "Operations" },
   { path: "/scheduled", label: "Scheduled", icon: "clock", group: "Operations" },
   { path: "/supply", label: "Supply & demand", icon: "chart", group: "Operations" },
@@ -31,19 +32,51 @@ export const NAV: NavItem[] = [
   { path: "/riders", label: "Riders", icon: "riders", group: "People" },
   { path: "/drivers", label: "Drivers", icon: "driver", badge: "approvals", group: "People" },
   { path: "/money", label: "Payouts & commission", icon: "cash", badge: "cash", tab: true, group: "Money" },
+  { path: "/finance", label: "Finance", icon: "cash", group: "Money" },
   { path: "/pricing", label: "Pricing", icon: "tag", group: "Money" },
   { path: "/places", label: "Places & zones", icon: "pin", group: "Setup" },
   { path: "/notifications", label: "Notifications", icon: "bell", group: "Setup" },
   { path: "/settings", label: "Settings", icon: "settings", group: "Setup" },
   { path: "/audit", label: "Audit log", icon: "list", group: "Setup" },
+  { path: "/activity", label: "Activity log", icon: "eye", group: "Setup" },
 ];
+
+export type SiteRole = "ADMIN" | "FINANCE" | "INVESTOR";
+
+/** The investor's pages (read-only): the requests feed, the analytics, finance. */
+export const INVESTOR_NAV: NavItem[] = [
+  { path: "/requests", label: "Requests", icon: "list", tab: true },
+  { path: "/", label: "Overview", icon: "overview", tab: true, group: "Analytics" },
+  { path: "/supply", label: "Supply & demand", icon: "chart", tab: true, group: "Analytics" },
+  { path: "/cancellations", label: "Cancellations", icon: "cancel", group: "Analytics" },
+  { path: "/finance", label: "Finance", icon: "cash", tab: true, group: "Money" },
+];
+
+/** The finance person's page. */
+export const FINANCE_NAV: NavItem[] = [{ path: "/finance", label: "Finance", icon: "cash", tab: true }];
+
+/** The pages a role may open, in sidebar order (the server enforces the same). */
+export function navForRole(role: SiteRole): NavItem[] {
+  return role === "INVESTOR" ? INVESTOR_NAV : role === "FINANCE" ? FINANCE_NAV : NAV;
+}
+
+/** The page a role lands on. */
+export function homeFor(role: SiteRole): string {
+  return role === "INVESTOR" ? "/requests" : role === "FINANCE" ? "/finance" : "/";
+}
+
+/** Whether a role may open `path` (/more is everyone's). */
+export function allowedPath(role: SiteRole, path: string): boolean {
+  if (role === "ADMIN" || path === "/more") return true;
+  return navForRole(role).some((n) => n.path === path);
+}
 
 /** Old addresses that moved: /cash is now /money. */
 export const MOVED: Record<string, string> = { "/cash": "/money" };
 
 /** The nav item a path belongs to ("/drivers" for "/drivers"; null for an unknown path). */
-export function navFor(path: string): NavItem | null {
-  return NAV.find((n) => n.path === path) ?? null;
+export function navFor(path: string, items: NavItem[] = NAV): NavItem | null {
+  return items.find((n) => n.path === path) ?? null;
 }
 
 /** The sidebar: items in order, each group's label before its first item. */

@@ -58,6 +58,8 @@ there; no code change needed). The time windows are fixed.
 | An ADMIN account's number | 3 codes / 15 min, 6 / 24 h, 5 checks / 15 min | `RATE_LIMIT_ADMIN_OTP_*` |
 | Log-ins and sign-ups | 10 / 15 min | `RATE_LIMIT_LOGIN_15M` |
 | Token refreshes | 10 / 15 min per login, 30 / 15 min per account | `RATE_LIMIT_REFRESH_SESSION_15M`, `RATE_LIMIT_REFRESH_USER_15M` |
+| Finance / investor password sign-ins | 8 / 15 min per number, 40 / 15 min per IP (right or wrong) | fixed |
+| Finance uploads and entries (per portal user or admin) | 120 files / hour, 40 entries / 15 min | fixed |
 
 The admin limits go by the number, not by which app asked, so the admin
 site's tighter limits can't be dodged by logging in through the rider app.

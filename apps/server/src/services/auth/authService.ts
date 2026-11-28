@@ -360,7 +360,7 @@ export async function logout(
   now: Date = new Date(),
   /** The push token of the install logging out: it stops getting this user's notifications. */
   pushToken?: string,
-): Promise<void> {
+): Promise<{ userId: string }> {
   const tokenHash = sha256(refreshToken);
 
   const stored = await prisma.refreshToken.findFirst({ where: { tokenHash } });
@@ -376,6 +376,7 @@ export async function logout(
   if (pushToken) {
     await prisma.pushToken.deleteMany({ where: { userId: stored.userId, token: pushToken } });
   }
+  return { userId: stored.userId };
 }
 
 /** Revokes all of a user's active refresh tokens (e.g. on suspected compromise). */

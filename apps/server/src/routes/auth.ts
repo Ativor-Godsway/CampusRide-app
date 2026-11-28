@@ -47,6 +47,7 @@ import { RULES } from "../rateLimit/rules";
 import { clientIpForLimits, sendRateLimited } from "../rateLimit/reply";
 import { isAdminSiteRequest, recordAdminLogin, type AdminLoginFailure } from "../services/admin/loginAudit";
 import { adminNeedsPasskey } from "../services/auth/passkeys";
+import { recordActivity } from "../services/activity/log";
 import { MAX, boolean, bodyOptional, empty, noInput, object, oneOf, phone as phoneField, text } from "../http/schemas";
 
 
@@ -479,7 +480,10 @@ export function registerAuthRoutes(
     try {
       // Optional pushToken: this install's push token, deleted with the session.
       const pushToken = isNonEmptyString(body.pushToken) ? body.pushToken : undefined;
-      await logout(prisma, body.refreshToken, new Date(), pushToken);
+      const { userId } = await logout(prisma, body.refreshToken, new Date(), pushToken);
+      // An admin signing out goes in the activity log.
+      const account = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
+      if (account?.role === "ADMIN") await recordActivity(prisma, request, { actor: userId, action: "admin.logout", target: userId });
       return reply.code(200).send({ ok: true });
     } catch (err) {
       if (err instanceof InvalidRefreshTokenError) {

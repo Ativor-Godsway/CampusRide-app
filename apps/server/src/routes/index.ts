@@ -34,6 +34,10 @@ import { registerAdminMoneyRoutes } from "./adminMoney";
 import { registerAdminRideCancelRoutes } from "./adminRideCancel";
 import { registerDriverBalanceRoutes } from "./driverBalance";
 import { registerScheduledRoutes } from "./scheduled";
+import { registerPortalRoutes } from "./portal";
+import { registerFinanceRoutes, type FinanceRouteDeps } from "./finance";
+import { registerInvestorRoutes } from "./investor";
+import { installAdminActionLog, registerActivityRoutes } from "./activity";
 import { createPaystackClient, type PaystackClient } from "../services/commission/paystack";
 import { installRateLimits } from "../rateLimit/http";
 import { installErrorHandling } from "../http/errors";
@@ -47,6 +51,8 @@ export interface RouteDeps {
   ussdEnabled?: boolean;
   /** Paystack (driver commission payments); tests pass a fake. Defaults to the real client from config. */
   paystack?: PaystackClient;
+  /** The finance alert texts; tests pass a fake. */
+  financeAlert?: FinanceRouteDeps["sendAlert"];
 }
 
 /**
@@ -70,6 +76,8 @@ export function registerAllRoutes(
   installWaitFeeAppMarker(app, prisma);
   // A driver whose app can show an auto-added rider with Undo (services/ride/movingFirst.ts).
   installAutoAddAppMarker(app, prisma);
+  // Every change an admin makes goes in the activity log.
+  installAdminActionLog(app, prisma);
 
   // /health (Render) and /health/ready (UptimeRobot): unlimited, see health.ts.
   registerHealthRoutes(app, prisma);
@@ -114,4 +122,10 @@ export function registerAllRoutes(
   registerAdminRideCancelRoutes(app, prisma);
   // Scheduled Shared rides: rider, driver and admin (services/scheduled).
   registerScheduledRoutes(app, prisma);
+  // Finance and investor portals: portal sign-in and users, the finance
+  // books, the investor's feed and analytics, and the activity log.
+  registerPortalRoutes(app, prisma);
+  registerFinanceRoutes(app, prisma, { sendAlert: deps.financeAlert });
+  registerInvestorRoutes(app, prisma);
+  registerActivityRoutes(app, prisma);
 }

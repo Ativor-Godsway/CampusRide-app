@@ -23,6 +23,16 @@ import { investorMaskingOn, maskPayload } from "./lib/investor";
 
 const API_URL = (import.meta.env.VITE_API_URL ?? "http://localhost:3000").replace(/\/$/, "");
 
+/**
+ * Where the analytics pages (Overview, Supply & demand, Cancellations) read
+ * from: the admin routes, or for the investor the /investor routes, which
+ * give the same numbers with nothing personal. App.tsx sets it by role.
+ */
+let analyticsBase: "/admin" | "/investor" = "/admin";
+export function setAnalyticsBase(base: "/admin" | "/investor"): void {
+  analyticsBase = base;
+}
+
 /** GET with the session token (the dashboard's many reads). */
 function get<T>(token: string, path: string): Promise<T> {
   return request<T>(path, {}, token);
@@ -166,7 +176,10 @@ async function request<T>(path: string, init: RequestInit = {}, token?: string, 
   const text = await res.text();
   const body = text ? (JSON.parse(text) as unknown) : {};
 
-  if (res.status === 401 && token && !retried) {
+  // A portal session (finance, investor) isn't renewed: once the server ends it, sign out.
+  if (res.status === 401 && token?.startsWith("crp_")) {
+    sessionHooks?.onEnded("Your session has ended (after 30 minutes without activity, or 12 hours in all). Please sign in again.");
+  } else if (res.status === 401 && token && !retried) {
     const renewed = await renewAccessToken();
     if (renewed) return request<T>(path, init, renewed, true);
   }
@@ -208,7 +221,7 @@ export interface AuthUser {
   id: string;
   name: string;
   phone: string;
-  role: "RIDER" | "DRIVER" | "ADMIN";
+  role: "RIDER" | "DRIVER" | "ADMIN" | "FINANCE" | "INVESTOR";
 }
 
 export interface LoginResult {
@@ -874,7 +887,7 @@ export interface SupplyDemand {
   suggestion: string | null;
 }
 
-export const getSupplyDemand = (token: string, period: string) => get<SupplyDemand>(token, `/admin/supply-demand?${period}`);
+export const getSupplyDemand = (token: string, period: string) => get<SupplyDemand>(token, `${analyticsBase}/supply-demand?${period}`);
 
 export interface Cancellations {
   generatedAt: string;
@@ -908,7 +921,7 @@ export interface DriverCancelRow {
 }
 
 export const getCancellations = (token: string, period: string, who?: string) =>
-  get<Cancellations>(token, `/admin/cancellations?${period}${who ? `&who=${who}` : ""}`);
+  get<Cancellations>(token, `${analyticsBase}/cancellations?${period}${who && analyticsBase === "/admin" ? `&who=${who}` : ""}`);
 
 export interface PlacesActivity {
   generatedAt: string;
@@ -1474,7 +1487,7 @@ export interface Kpis {
   };
 }
 
-export const getKpis = (token: string, period: string) => get<Kpis>(token, `/admin/kpis?${period}`);
+export const getKpis = (token: string, period: string) => get<Kpis>(token, `${analyticsBase}/kpis?${period}`);
 
 export interface CommissionTerms {
   terms: { rateBps: number; waived: boolean; waivedFromDay: string | null; updatedAt: string | null; updatedBy: { id: string; name: string } | null };
@@ -1549,3 +1562,246 @@ export const getAdmins = (token: string) => get<{ admins: AdminAccount[] }>(toke
 
 export const renameAdmin = (token: string, id: string, name: string) =>
   request<{ admin: { id: string; name: string } }>(`/admin/admins/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ name }) }, token);
+
+// ── Finance and investor portals ─────────────────────────────────────────────
+
+export type PortalRole = "FINANCE" | "INVESTOR";
+
+export interface PortalLoginResult {
+  token: string;
+  user: { id: string; name: string; role: PortalRole };
+  sessionExpiresAt: string;
+  idleMinutes: number;
+}
+
+/** Phone + password sign-in for the finance person and the investor. */
+export function portalLogin(phone: string, password: string): Promise<PortalLoginResult> {
+  return request("/portal/auth/login", { method: "POST", body: JSON.stringify({ phone, password }) });
+}
+
+/** Ends the portal session. Best effort. */
+export function portalLogout(token: string): Promise<unknown> {
+  return request("/portal/auth/logout", { method: "POST", body: "{}" }, token).catch(() => undefined);
+}
+
+/** "Still here": restarts the server's idle clock. */
+export function portalKeepAlive(token: string): Promise<unknown> {
+  return request("/portal/auth/keepalive", { method: "POST", body: "{}" }, token);
+}
+
+/** The page someone opened, for the activity log. Never throws. */
+export function recordPageView(token: string, path: string): void {
+  void request("/activity/page-view", { method: "POST", body: JSON.stringify({ path }) }, token).catch(() => undefined);
+}
+
+export interface PortalUserRow {
+  id: string;
+  name: string;
+  phone: string;
+  role: PortalRole;
+  active: boolean;
+  disabledAt: string | null;
+  createdAt: string;
+  passwordSetAt: string;
+  lastSignInAt: string | null;
+}
+
+export const getPortalUsers = (token: string) => get<{ users: PortalUserRow[] }>(token, "/admin/portal-users");
+export const createPortalUser = (token: string, input: { name: string; phone: string; role: PortalRole; password: string }) =>
+  post<{ user: PortalUserRow }>(token, "/admin/portal-users", input);
+export const setPortalPassword = (token: string, id: string, password: string) =>
+  post<{ user: PortalUserRow }>(token, `/admin/portal-users/${encodeURIComponent(id)}/password`, { password });
+export const setPortalUserActive = (token: string, id: string, active: boolean) =>
+  post<{ user: PortalUserRow }>(token, `/admin/portal-users/${encodeURIComponent(id)}/${active ? "enable" : "disable"}`, {});
+
+// Finance
+
+export type FinanceEntryType = "OPENING" | "IN" | "OUT" | "TRANSFER" | "CORRECTION";
+export type FinanceMethod = "MOMO" | "BANK" | "CASH";
+export type FinanceFilePurpose = "RECEIPT" | "BALANCE_SCREENSHOT";
+
+export interface FinanceFileMeta {
+  id: string;
+  purpose: FinanceFilePurpose;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  createdAt: string;
+}
+
+export interface FinanceCheck {
+  accountId: string;
+  accountName: string;
+  typedPesewas: number;
+  expectedPesewas: number;
+  diffPesewas: number;
+  status: "ok" | "open" | "cleared";
+  clearedBySeq: number | null;
+  screenshot: FinanceFileMeta;
+}
+
+export interface FinanceEntry {
+  id: string;
+  seq: number;
+  type: FinanceEntryType;
+  account: { id: string; name: string };
+  toAccount: { id: string; name: string } | null;
+  amountPesewas: number;
+  amountInForcePesewas: number | null;
+  occurredAt: string;
+  createdAt: string;
+  category: string;
+  categoryLabel: string;
+  description: string;
+  counterparty: string;
+  method: FinanceMethod;
+  createdBy: { name: string; kind: string };
+  corrects: { id: string; seq: number | null } | null;
+  correctionReason: string | null;
+  correctionDeltaPesewas: number | null;
+  correctedBy: Array<{ id: string; seq: number }>;
+  checks: FinanceCheck[];
+  flagged: boolean;
+  receipts: FinanceFileMeta[];
+}
+
+export interface FinanceSummary {
+  generatedAt: string;
+  accounts: Array<{
+    id: string;
+    name: string;
+    holder: string;
+    opened: boolean;
+    balancePesewas: number | null;
+    expectedPesewas: number | null;
+    diffPesewas: number;
+    differenceText: string | null;
+    openFlags: number;
+    lastEntryAt: string | null;
+  }>;
+  totals: {
+    inPesewas: number;
+    outPesewas: number;
+    transferredPesewas: number;
+    outByCategory: Array<{ category: string; label: string; pesewas: number }>;
+    inByCategory: Array<{ category: string; label: string; pesewas: number }>;
+    entries: number;
+  };
+  mismatches: {
+    open: number;
+    missingPesewas: number;
+    extraPesewas: number;
+    list: Array<{ entryId: string; seq: number | null; accountId: string; accountName: string; diffPesewas: number; text: string | null }>;
+  };
+  categories: { in: Array<{ category: string; label: string }>; out: Array<{ category: string; label: string }> };
+}
+
+export interface FinanceEntryInput {
+  type: FinanceEntryType;
+  accountId: string;
+  toAccountId?: string | null;
+  amountPesewas: number;
+  occurredAt: string;
+  category?: string | null;
+  description?: string | null;
+  counterparty?: string | null;
+  method?: FinanceMethod | null;
+  receiptFileIds?: string[];
+  balances: Array<{ accountId: string; balancePesewas: number; screenshotFileId: string }>;
+  correctsId?: string | null;
+  correctionReason?: string | null;
+}
+
+/** `range`: "from=…&to=…", or "" for all time. */
+export const getFinanceSummary = (token: string, range: string) => get<FinanceSummary>(token, `/finance/summary${range ? `?${range}` : ""}`);
+export const getFinanceEntries = (token: string, query: string) => get<{ entries: FinanceEntry[] }>(token, `/finance/entries${query ? `?${query}` : ""}`);
+export const getFinanceEntry = (token: string, id: string) => get<{ entry: FinanceEntry }>(token, `/finance/entries/${encodeURIComponent(id)}`);
+export const submitFinanceEntry = (token: string, input: FinanceEntryInput) => post<{ entry: FinanceEntry }>(token, "/finance/entries", input);
+export const uploadFinanceFile = (token: string, input: { purpose: FinanceFilePurpose; fileName: string; dataBase64: string }) =>
+  post<{ file: FinanceFileMeta }>(token, "/finance/uploads", input);
+export const addFinanceAccount = (token: string, input: { name: string; holder: string }) =>
+  post<{ account: { id: string; name: string; holder: string } }>(token, "/admin/finance/accounts", input);
+
+export interface FinanceAlerts {
+  settings: { admins: boolean; investors: boolean; extraPhones: string[] };
+  updatedAt?: string | null;
+  updatedBy?: string | null;
+  recipients: Array<{ phone: string; label: string }>;
+}
+export const getFinanceAlerts = (token: string) => get<FinanceAlerts>(token, "/admin/finance/alerts");
+export const saveFinanceAlerts = (token: string, settings: FinanceAlerts["settings"]) =>
+  request<FinanceAlerts>("/admin/finance/alerts", { method: "PUT", body: JSON.stringify(settings) }, token);
+
+/**
+ * A receipt or screenshot's bytes, through the API (which checks the role
+ * and logs the view), as a blob the page can show or save.
+ */
+export async function fetchFinanceFile(token: string, id: string, download = false): Promise<Blob> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}/finance/files/${encodeURIComponent(id)}${download ? "?download=true" : ""}`, {
+      headers: { Authorization: `Bearer ${token}`, "X-CampusRide-Client": "admin" },
+    });
+  } catch {
+    throw new ApiError(noAnswerMessage("GET", "/finance/files"), 0);
+  }
+  if (!res.ok) throw new ApiError(res.status === 404 ? "File not found" : `Couldn't open the file (${res.status})`, res.status);
+  return res.blob();
+}
+
+// Investor
+
+export type FeedStatus = "searching" | "accepted" | "picked_up" | "completed" | "cancelled_rider" | "cancelled_driver" | "cancelled_admin" | "no_driver";
+
+export interface FeedRow {
+  ref: string;
+  requestedAt: string;
+  type: "LONE" | "SHARED";
+  booking: "LIVE" | "SCHEDULED";
+  pickup: string;
+  dropoff: string;
+  seats: number;
+  farePesewas: number | null;
+  fareFinal: boolean;
+  status: FeedStatus;
+  statusLabel: string;
+  driver: string | null;
+  times: { requested: string; accepted: string | null; driverArrived: string | null; pickedUp: string | null; completed: string | null; cancelled: string | null; noDriver: string | null };
+}
+
+export interface RequestsFeed {
+  day: string;
+  generatedAt: string;
+  total: number;
+  counts: Record<FeedStatus, number>;
+  statuses: Array<{ status: FeedStatus; label: string }>;
+  requests: FeedRow[];
+}
+
+export const getRequestsFeed = (token: string, day: string, status: FeedStatus | "") =>
+  get<RequestsFeed>(token, `/investor/requests?day=${day}${status ? `&status=${status}` : ""}`);
+
+// Activity log
+
+export type ActivityKind = "logins" | "pages" | "files" | "finance" | "users" | "actions";
+
+export interface ActivityRow {
+  id: string;
+  at: string;
+  actor: { id: string; name: string; kind: "admin" | "portal" | "other" | "unknown"; role: string | null };
+  action: string;
+  target: string;
+  targetPerson: string | null;
+  entrySeq: number | null;
+  reason: string | null;
+  ip: string | null;
+  userAgent: string | null;
+}
+
+export interface ActivityPage {
+  rows: ActivityRow[];
+  nextBefore: string | null;
+  people: Array<{ id: string; name: string; kind: "admin" | "portal"; role: string }>;
+}
+
+export const getActivity = (token: string, query: string) => get<ActivityPage>(token, `/admin/activity${query ? `?${query}` : ""}`);

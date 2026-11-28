@@ -97,6 +97,8 @@ function buildRules(c: typeof config.rateLimit) {
       c.loginPer15Min,
       15 * MINUTE,
     ),
+    /** Finance / investor password sign-ins, per number (right or wrong). */
+    portalLogin15m: rule("portal.login.15m", "Portal password sign-ins, 15 minutes", "phone", 8, 15 * MINUTE),
 
     refreshSession: rule(
       "refresh.session.15m",
@@ -156,6 +158,8 @@ function buildRules(c: typeof config.rateLimit) {
       c.pushTokenPer15Min,
       15 * MINUTE,
     ),
+    financeUpload: rule("finance.upload", "Receipts and screenshots uploaded, per hour", "user", 120, HOUR),
+    financeEntry: rule("finance.entry", "Finance entries submitted, 15 minutes", "user", 40, 15 * MINUTE),
     upload: rule("upload", "Photo uploads, per hour", "user", c.uploadPerHour, HOUR),
     accountDelete: rule(
       "account.delete",
@@ -240,6 +244,7 @@ function buildRules(c: typeof config.rateLimit) {
       c.ipPublicPer15Min,
       15 * MINUTE,
     ),
+    portalLoginIp: rule("ip.portal.login", "Portal sign-ins from one IP, 15 minutes", "ip", 40, 15 * MINUTE),
     ipOtpSend: rule(
       "ip.otp.send",
       "Codes requested from one IP, 15 minutes",

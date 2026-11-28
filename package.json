@@ -36,6 +36,7 @@
     "staging:update": "bash scripts/staging-update.sh",
     "staging:admin": "bash scripts/staging-admin.sh",
     "staging:accounts": "npm run staging:accounts --workspace apps/server",
+    "staging:portals": "npm run staging:portals --workspace apps/server",
     "staging:fake-requests": "npm run staging:fake-requests --workspace apps/server --",
     "staging:fake-requests:cleanup": "npm run staging:fake-requests:cleanup --workspace apps/server",
     "staging:fake-schedule": "npm run staging:fake-schedule --workspace apps/server --",

@@ -116,6 +116,25 @@ export const config = {
     maxHours: Math.min(24, positive("ADMIN_SESSION_MAX_HOURS", 12)),
   },
   /**
+   * Finance and investor portal sessions (services/portal/sessions.ts): a
+   * phone + password sign-in that ends after PORTAL_IDLE_MINUTES without
+   * activity (the site reports activity while someone clicks or types) and
+   * PORTAL_SESSION_MAX_HOURS after signing in, whatever happens.
+   */
+  portalSession: {
+    idleMinutes: Math.min(240, positive("PORTAL_IDLE_MINUTES", 30)),
+    maxHours: Math.min(24, positive("PORTAL_SESSION_MAX_HOURS", 12)),
+  },
+  /**
+   * The admin site's address, for the "Details:" link in finance alert texts
+   * (PORTAL_SITE_URL, e.g. https://finance.campusride.app). Defaults to the
+   * admin site on Render.
+   */
+  portalSiteUrl: (
+    process.env.PORTAL_SITE_URL ||
+    ((process.env.NODE_ENV ?? "development") === "production" ? "https://campusride-admin.onrender.com" : "http://localhost:5173")
+  ).replace(/\/$/, ""),
+  /**
    * Admin passkeys (services/auth/passkeys.ts): Face ID / Touch ID sign-in
    * to the admin site. A passkey belongs to one site address (the RP ID),
    * so these must name the admin site exactly; moving the admin site to

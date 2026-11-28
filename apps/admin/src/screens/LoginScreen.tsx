@@ -7,6 +7,7 @@ import {
   formatGhanaPhone,
 } from "@rida/shared";
 import { browserSupportsWebAuthn } from "@simplewebauthn/browser";
+import { PasswordLogin, portalHost } from "../portal/PasswordLogin";
 import { ApiError, login, requestOtp, serverIsStaging, signInWithPasskey, verifyOtp } from "../api";
 import { loginPhone } from "../lib/loginPhone";
 import { useAuth } from "../auth";
@@ -39,6 +40,8 @@ export function LoginScreen() {
   const { signIn, endedReason } = useAuth();
   const passkeysWork = browserSupportsWebAuthn();
   const [step, setStep] = useState<"phone" | "code">("phone");
+  // investor.campusride.app and finance.campusride.app open on the password form.
+  const [mode, setMode] = useState<"admin" | "password">(() => (portalHost() ? "password" : "admin"));
   const [showPhone, setShowPhone] = useState(!passkeysWork);
   const [phone, setPhone] = useState("");
   // The number as the server knows it (+233XXXXXXXXX), from the shared parser:
@@ -139,6 +142,10 @@ export function LoginScreen() {
       <main className="login-main">
       <div className="card login-card">
         <img className="login-logo" src={logoName} alt="CampusRide" />
+        {mode === "password" ? (
+          <PasswordLogin onAdmin={() => setMode("admin")} />
+        ) : (
+        <>
         <h1>Sign in to Admin</h1>
         {passkeysWork ? (
           <>
@@ -215,6 +222,11 @@ export function LoginScreen() {
         ) : null}
         {!error && endedReason ? <p className="muted">{endedReason}</p> : null}
         <p className="muted small">Administrators only. Every sign-in is recorded.</p>
+        <button type="button" className="link" onClick={() => setMode("password")}>
+          Finance or investor? Sign in with a password
+        </button>
+        </>
+        )}
       </div>
       </main>
     </div>

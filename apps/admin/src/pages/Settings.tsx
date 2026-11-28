@@ -39,11 +39,13 @@ import { ScheduleSettingsCard } from "../screens/ScheduleSettingsCard";
 import { PricesCard } from "../screens/PricesCard";
 import { FarPricingCard } from "../screens/FarPricingCard";
 import { PasskeysCard } from "../screens/PasskeysCard";
+import { PortalUsersCard } from "../screens/PortalUsersCard";
+import { FinanceAlertsCard } from "../screens/FinanceAlertsCard";
 import { ServiceHoursCard, todayHoursLine, weekLine } from "../screens/ServiceHoursCard";
 import { InvestorSwitch, Page, Section } from "../shell/Page";
 import { CommissionTermsCard, ratePercent } from "./Money";
 
-type SectionId = "service-hours" | "dispatch" | "pricing" | "scheduled" | "commission" | "notifications" | "display" | "admins";
+type SectionId = "service-hours" | "dispatch" | "pricing" | "scheduled" | "commission" | "notifications" | "display" | "admins" | "portal-users" | "finance-alerts";
 
 interface SectionDef {
   id: SectionId;
@@ -63,6 +65,8 @@ export const SETTINGS_SECTIONS: SectionDef[] = [
   { id: "notifications", key: "notifications", title: "Notifications & launch", help: "Launch mode and early access, and the one-time launch push." },
   { id: "display", key: null, title: "Display", help: "How this site shows things on your screen." },
   { id: "admins", key: "admins", title: "Admin users", help: "Who can sign in to this site, their names, passkeys and recent sign-ins." },
+  { id: "portal-users", key: null, title: "Portal users", help: "The finance person and the investor: their phone numbers, passwords, and turning them off." },
+  { id: "finance-alerts", key: null, title: "Finance alerts", help: "Who gets a text message when a finance entry is submitted." },
 ];
 
 /** "Last changed by Ama · Today 09:14", or "Not changed yet". */
@@ -179,6 +183,8 @@ function SectionSummary({ id, version }: { id: SectionId; version: number }) {
     },
     display: async () => [],
     admins: async () => [],
+    "portal-users": async () => [],
+    "finance-alerts": async () => [],
   };
   const summary = useSummary(loaders[id], version);
   return <Summary rows={summary.data} error={summary.error} />;
@@ -460,6 +466,11 @@ export function SettingsPage() {
             <Section className="settings-section" title={<span id="display">Display</span>}>
               <p className="section-help">{def.help}</p>
               <InvestorSwitch />
+            </Section>
+          ) : active === "portal-users" || active === "finance-alerts" ? (
+            <Section className="settings-section" title={def.title}>
+              <p className="section-help">{def.help}</p>
+              {ro ? <p className="muted">Hidden in investor view.</p> : active === "portal-users" ? <PortalUsersCard /> : <FinanceAlertsCard />}
             </Section>
           ) : active === "admins" ? (
             <>

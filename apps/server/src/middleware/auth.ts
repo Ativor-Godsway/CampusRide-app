@@ -33,7 +33,7 @@ const INVALID_TOKEN = "Invalid or expired access token";
  * /auth/refresh and log-in, which locked the driver app on the same phone
  * out (2026-10-26).
  */
-async function refuse(
+export async function refuse(
   request: FastifyRequest,
   reply: FastifyReply,
   error: string,
