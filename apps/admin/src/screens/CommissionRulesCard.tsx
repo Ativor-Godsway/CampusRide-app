@@ -57,7 +57,7 @@ export function CommissionRulesCard() {
       show(await saveCommissionSettings(token, { debtLimitPesewas: limitPesewas, warningPercent, enforcementEnabled: enforced, feeBps, feeCapPesewas: capPesewas }));
       setNotice("Saved. Driver apps pick it up the next time they open Balance or go online.");
     } catch (err) {
-      setError(err instanceof ApiError ? failureText("Saving the commission rules", err) : "Saving the commission rules failed");
+      setError(err instanceof ApiError ? failureText("Saving the commission rules", err) : "The commission rules didn't save. Please try again.");
     } finally {
       setBusy(false);
     }

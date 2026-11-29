@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ApiError, signOutMeEverywhere } from "../api";
+import { friendlyError, signOutMeEverywhere } from "../api";
 import { useAuth, useToken } from "../auth";
 
 /**
@@ -20,16 +20,17 @@ export function MySessionsCard() {
     setError(null);
     try {
       const { ended } = await signOutMeEverywhere(token);
-      signOut(`Signed out everywhere (${ended} ${ended === 1 ? "session" : "sessions"} ended). Sign in again on the devices you use.`);
+      void ended;
+      signOut("You're signed out everywhere.");
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "That didn't work");
+      setError(friendlyError(err));
       setBusy(false);
     }
   }
 
   return (
     <div className="stack-tight">
-      <p className="muted small">You stay signed in on each browser for 30 days after you last use it. If a device is lost or shared, sign out everywhere: every browser, this one included, has to sign in again.</p>
+      <p className="muted small">Lost a device, or used a shared computer? Sign out everywhere, and every browser (this one too) will ask you to sign in again.</p>
       {confirming ? (
         <div className="row-buttons">
           <button type="button" className="danger-button" disabled={busy} onClick={() => void go()}>

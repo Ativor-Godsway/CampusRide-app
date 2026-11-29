@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ApiError, getSafety, handleSos, type SosRow } from "../api";
+import { getSafety, handleSos, type SosRow, friendlyError } from "../api";
 import { useToken } from "../auth";
 import { Collapsible } from "../components/Collapsible";
 import { Chip } from "../components/Chip";
@@ -163,7 +163,7 @@ export function SafetyPage() {
               data.refresh();
               refreshSummary();
             } catch (err) {
-              setError(err instanceof ApiError ? err.message : "That didn't save");
+              setError(friendlyError(err, "That didn't save. Please try again."));
             } finally {
               setBusy(false);
             }

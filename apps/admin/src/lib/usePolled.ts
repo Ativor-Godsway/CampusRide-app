@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, failureText } from "../api";
-import { useAuth } from "../auth";
+import { failureText } from "../api";
 
 /** Most pages: once a minute (the database plan bills compute; the server caches aggregates for 60 s). */
 export const PAGE_REFRESH_MS = 60_000;
@@ -20,7 +19,7 @@ export interface Polled<T> {
  * Loads `load()` now, again whenever `key` changes, and every `intervalMs`
  * while the browser tab is visible (paused when hidden; caught up at once
  * when it shows again). A failed refresh keeps the last data on screen with
- * the error beside it. A 401/403 signs the site out.
+ * the error beside it.
  */
 export function usePolled<T>(
   load: () => Promise<T>,
@@ -29,7 +28,6 @@ export function usePolled<T>(
   /** What the page calls this data ("Loading the audit log"), so a failure says which part failed. */
   section = "Loading this page",
 ): Polled<T> {
-  const { signOut } = useAuth();
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -51,15 +49,14 @@ export function usePolled<T>(
       setUpdatedAt(Date.now());
     } catch (err) {
       if (mine !== generation.current) return;
-      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-        signOut();
-        return;
-      }
+      // Never a sign-out from here: a refused request is just an error on
+      // this page. The API client ends the session only when the server says
+      // the sign-in is over (api.ts renewAccessToken / PORTAL_SESSION_ENDED).
       setError(failureText(section, err));
     } finally {
       if (mine === generation.current) setLoading(false);
     }
-  }, [signOut, section]);
+  }, [section]);
 
   // A new key (period, filters) starts afresh.
   useEffect(() => {

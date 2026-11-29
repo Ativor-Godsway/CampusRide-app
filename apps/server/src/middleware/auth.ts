@@ -39,6 +39,8 @@ export async function refuse(
   reply: FastifyReply,
   error: string,
   countTowardIp = true,
+  /** More fields for the 401 body (a `code` the sites act on). */
+  extra: Record<string, string> = {},
 ): Promise<void> {
   const ip =
     !countTowardIp || isDevLoopbackExempt(request.ip, config.nodeEnv)
@@ -51,7 +53,7 @@ export async function refuse(
       return;
     }
   }
-  reply.code(401).send({ error });
+  reply.code(401).send({ error, ...extra });
 }
 
 /**

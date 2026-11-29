@@ -66,7 +66,7 @@ export function WaitFeeCard() {
       show(await saveWaitFeeSettings(token, values));
       setNotice("Saved. It applies to waits that start from now; a wait already running keeps its own.");
     } catch (err) {
-      setError(err instanceof ApiError ? failureText("Saving the wait fee settings", err) : "Saving failed");
+      setError(err instanceof ApiError ? failureText("Saving the wait fee settings", err) : "That didn't save. Please try again.");
     } finally {
       setBusy(false);
     }

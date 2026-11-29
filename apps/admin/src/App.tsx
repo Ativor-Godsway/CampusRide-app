@@ -13,6 +13,7 @@ import { InvestorViewProvider, useInvestorView } from "./lib/useInvestorView";
 import { MOVED, allowedPath, homeFor } from "./shell/nav";
 import { recordPageView, setAnalyticsBase } from "./api";
 import { useSiteRole } from "./lib/role";
+import { NewVersionNote } from "./lib/newVersion";
 
 // Pages other than the Overview load when first opened, so the first
 // screen arrives quickly on a phone.
@@ -102,8 +103,8 @@ function Routes() {
     default:
       return (
         <div className="page">
-          <h1>Page not found</h1>
-          <p className="muted">There is no page at {path}. Pick one from the menu.</p>
+          <h1>We couldn&apos;t find that page</h1>
+          <p className="muted">Please pick a page from the menu.</p>
         </div>
       );
   }
@@ -164,6 +165,7 @@ function Pages() {
       <Suspense fallback={<Loading />}>
         <Routes />
         <DetailLayer />
+        <NewVersionNote />
       </Suspense>
     </Shell>
   );

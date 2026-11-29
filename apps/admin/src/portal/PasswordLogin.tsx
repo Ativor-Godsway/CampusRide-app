@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { ApiError, portalLogin } from "../api";
+import { portalLogin } from "../api";
+import { signInError } from "../lib/messages";
 import { useAuth } from "../auth";
-import { homeFor } from "../shell/nav";
+import { afterSignIn } from "../shell/nav";
 
 /** "investor" on investor.campusride.app, "finance" on finance.campusride.app, else null (the admin site). */
 export function portalHost(hostname: string = typeof window === "undefined" ? "" : window.location.hostname): "investor" | "finance" | null {
@@ -30,8 +31,8 @@ export function PasswordLogin({ onAdmin }: { onAdmin?: () => void }) {
     try {
       const r = await portalLogin(phone, password);
       setPassword("");
-      // Start on the role's own first page (the investor: the requests feed).
-      window.history.replaceState(null, "", homeFor(r.user.role));
+      // Keep a link the person opened (/supply), else their landing page.
+      window.history.replaceState(null, "", afterSignIn(r.user.role, window.location.pathname, window.location.search));
       signIn({
         user: { id: r.user.id, name: r.user.name, phone: "", role: r.user.role },
         accessToken: r.token,
@@ -40,7 +41,7 @@ export function PasswordLogin({ onAdmin }: { onAdmin?: () => void }) {
         kind: "portal",
       });
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not sign in");
+      setError(signInError(err, "password"));
     } finally {
       setBusy(false);
     }
@@ -49,7 +50,7 @@ export function PasswordLogin({ onAdmin }: { onAdmin?: () => void }) {
   return (
     <>
       <h1>{host === "investor" ? "CampusRide investor portal" : host === "finance" ? "CampusRide finance" : "Finance and investor sign-in"}</h1>
-      <p className="muted">Sign in with your phone number and the password the CampusRide admin gave you.</p>
+      <p className="muted">Sign in with your phone number and password.</p>
       <form onSubmit={submit}>
         <label htmlFor="portal-phone">Phone number</label>
         <input id="portal-phone" type="tel" autoComplete="username" placeholder="0XXXXXXXXX" value={phone} onChange={(e) => setPhone(e.target.value)} required />
@@ -65,9 +66,7 @@ export function PasswordLogin({ onAdmin }: { onAdmin?: () => void }) {
         </p>
       ) : null}
       {!error && endedReason ? <p className="muted">{endedReason}</p> : null}
-      <p className="muted small">
-        You stay signed in on this device for 30 days after you last use it. Forgot your password? Ask the CampusRide admin to set a new one. Every sign-in is recorded.
-      </p>
+      <p className="muted small">Forgot your password? Ask the CampusRide admin for a new one.</p>
       {onAdmin ? (
         <button type="button" className="link" onClick={onAdmin}>
           CampusRide admin? Sign in with a phone code

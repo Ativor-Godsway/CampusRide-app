@@ -9,7 +9,7 @@ one sees, and the steps to switch it on in production.
 |---|---|---|
 | Admins | phone code or passkey, as before | everything, plus **Finance**, **Requests feed** and **Activity log** |
 | Finance person (role FINANCE) | phone + password | **Finance** only: records money in and out |
-| Investor (role INVESTOR) | phone + password | **Requests** (live feed), **Overview**, **Supply & demand**, **Cancellations**, **Finance**, all read-only |
+| Investor (role INVESTOR) | phone + password | **Overview** (where they land), **Requests** (live feed), **Supply & demand**, **Cancellations**, **Finance**, all read-only |
 
 The server enforces this on every request (`middleware/staff.ts`); hiding
 pages in the site is only for comfort. Investor answers never carry rider or

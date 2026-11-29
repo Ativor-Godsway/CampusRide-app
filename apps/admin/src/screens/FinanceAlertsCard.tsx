@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ApiError, getFinanceAlerts, saveFinanceAlerts } from "../api";
+import { getFinanceAlerts, saveFinanceAlerts, friendlyError } from "../api";
 import { useToken } from "../auth";
 import { useToast } from "../components/Toast";
 import { usePolled } from "../lib/usePolled";
@@ -35,7 +35,7 @@ export function FinanceAlertsCard() {
       toast("Saved");
       data.refresh();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Couldn't save");
+      setError(friendlyError(err, "That didn't save. Please try again."));
     } finally {
       setBusy(false);
     }

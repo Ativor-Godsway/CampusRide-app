@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ApiError } from "../api";
+import { friendlyError } from "../api";
 import { downloadCsv, toCsv, type CsvCell } from "../lib/csv";
 import { Icon } from "./Icon";
 import { useToast } from "./Toast";
@@ -19,7 +19,7 @@ export function CsvButton({ filename, header, rows, label = "Download CSV" }: { 
           const data = await rows();
           downloadCsv(filename, toCsv(header, data));
         } catch (err) {
-          toast(err instanceof ApiError ? err.message : "The download failed", "bad");
+          toast(friendlyError(err, "The download didn't work. Please try again."), "bad");
         } finally {
           setBusy(false);
         }

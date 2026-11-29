@@ -583,8 +583,8 @@ Open http://localhost:5173. To try each role in turn, sign out between them
 ### Isaac (investor)
 
 1. Sign in with `+233 99 000 0041` and the investor password.
-2. Menu: Requests, Overview, Supply & demand, Cancellations, Finance. Nothing
-   else opens.
+2. You land on **Overview**. Menu: Overview, Requests, Supply & demand,
+   Cancellations, Finance. Nothing else opens.
 3. **Requests**: today's and (pick a day) the past week's requests: time,
    pickup → drop-off, seats, fare, type, what happened, and the stage times.
    Drivers are "Driver 1", "Driver 2". No names, numbers or map points. Filter
@@ -616,8 +616,29 @@ Open http://localhost:5173. To try each role in turn, sign out between them
 5. Finance → **Add an account**; it waits for its opening balance.
 6. Settings → Admin users → **Your sessions → Sign out everywhere**: this tab
    and every other browser you're signed in on go to the sign-in page at once.
-7. The sign-in page says you stay signed in for 30 days after you last use
-   the site; reopen it tomorrow and you're still in.
+7. Reopen the site tomorrow: you're still signed in (30 days after you last
+   use it).
+
+### Staying signed in (`fix-sessions-stay-signed-in`)
+
+Sessions end only on Sign out (that browser only), Sign out everywhere, an
+account removed or turned off, or 30 days unused. To check:
+
+1. Sign in as Admin Staging in **Chrome** and in **Safari**. Sign out in
+   Safari: Chrome stays signed in.
+2. Open two Chrome tabs, leave them 15 minutes, then click around in both:
+   still signed in (the 10-minute pass renews quietly).
+3. Close the laptop lid for an hour (or turn Wi-Fi off for a few minutes
+   and back on), then click: still signed in.
+4. Deploy any change to staging while a tab is open: within a few minutes
+   (or on your next page change), the tab reloads itself onto the new
+   version. If you're typing in a form, it waits and shows **Update** in the
+   corner instead.
+5. Signing out shows only "You're signed out."; a session ended elsewhere
+   shows "Please sign in again."
+6. Sign in as Isaac: you land on **Overview** (first in the menu). As Bill:
+   on **Finance**. Open http://localhost:5173/supply while signed out, sign
+   in as Isaac: you land on Supply & demand.
 
 ### Clean up
 

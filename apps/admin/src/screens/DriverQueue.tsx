@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  ApiError,
   approveDriver,
   getPendingDrivers,
   rejectDriver,
-  type PendingDriver,
-} from "../api";
-import { useAuth, useToken } from "../auth";
+  type PendingDriver, friendlyError } from "../api";
+import { useToken } from "../auth";
 import { dayAndTime } from "../lib/time";
 
 /**
@@ -19,7 +17,6 @@ import { dayAndTime } from "../lib/time";
  */
 export function DriverQueue({ onChange }: { onChange?: () => void } = {}) {
   const token = useToken();
-  const { signOut } = useAuth();
   const [drivers, setDrivers] = useState<PendingDriver[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -34,15 +31,11 @@ export function DriverQueue({ onChange }: { onChange?: () => void } = {}) {
       const { drivers: rows } = await getPendingDrivers(token);
       setDrivers(rows);
     } catch (err) {
-      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-        signOut();
-        return;
-      }
-      setError(err instanceof ApiError ? err.message : "Could not load the queue");
+      setError(friendlyError(err, "We couldn't load the list. Please try again."));
     } finally {
       setLoading(false);
     }
-  }, [token, signOut]);
+  }, [token]);
 
   useEffect(() => {
     void load();
@@ -64,7 +57,7 @@ export function DriverQueue({ onChange }: { onChange?: () => void } = {}) {
       await load();
       onChange?.();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "The action failed");
+      setError(friendlyError(err, "That didn't work. Please try again."));
     } finally {
       setBusyId(null);
     }

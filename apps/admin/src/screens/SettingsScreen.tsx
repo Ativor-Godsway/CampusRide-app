@@ -9,7 +9,6 @@ import {
   normalizeGhanaPhone,
 } from "@rida/shared";
 import {
-  ApiError,
   failureText,
   getLaunchSettings,
   giveEarlyAccessToAllRiders,
@@ -21,7 +20,7 @@ import {
   type LaunchMode,
   type LaunchSettings,
 } from "../api";
-import { useAuth, useToken } from "../auth";
+import { useToken } from "../auth";
 import { dayAndTime, shortDay } from "../lib/time";
 
 const MODES: { mode: LaunchMode; title: string; detail: string }[] = [
@@ -54,7 +53,6 @@ function toInputs(iso: string | null): { date: string; time: string } {
  */
 export function SettingsScreen() {
   const token = useToken();
-  const { signOut } = useAuth();
   const [settings, setSettings] = useState<LaunchSettings | null>(null);
   const [mode, setMode] = useState<LaunchMode>("OFF");
   const [date, setDate] = useState("");
@@ -73,10 +71,6 @@ export function SettingsScreen() {
     try {
       await action();
     } catch (err) {
-      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-        signOut();
-        return;
-      }
       setError(failureText(section, err));
     } finally {
       setBusy(false);

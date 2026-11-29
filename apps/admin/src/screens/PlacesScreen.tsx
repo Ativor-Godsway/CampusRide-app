@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { PLACE_CATEGORIES, PLACE_CATEGORY_LABELS, PLACES_ATTRIBUTION, SERVICE_AREA_POLYGON, isInServiceArea } from "@rida/shared";
-import { ApiError, createPlace, getPlaces, updatePlace, type AdminPlace, type PlaceCategory } from "../api";
-import { useAuth, useToken } from "../auth";
+import { createPlace, getPlaces, updatePlace, type AdminPlace, type PlaceCategory, friendlyError } from "../api";
+import { useToken } from "../auth";
 
 const CAMPUS_CENTRE: L.LatLngTuple = [5.6505, -0.1865];
 
@@ -42,7 +42,6 @@ function draftOf(p: AdminPlace): Draft {
  */
 export function PlacesScreen() {
   const token = useToken();
-  const { signOut } = useAuth();
   const [places, setPlaces] = useState<AdminPlace[]>([]);
   const [query, setQuery] = useState("");
   const [showInactive, setShowInactive] = useState(true);
@@ -58,13 +57,9 @@ export function PlacesScreen() {
 
   const fail = useCallback(
     (err: unknown, fallback: string) => {
-      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-        signOut();
-        return;
-      }
-      setError(err instanceof ApiError ? err.message : fallback);
+      setError(friendlyError(err, fallback));
     },
-    [signOut],
+    [],
   );
 
   const load = useCallback(
@@ -72,7 +67,7 @@ export function PlacesScreen() {
       try {
         setPlaces((await getPlaces(token, q)).places);
       } catch (err) {
-        fail(err, "Could not load places");
+        fail(err, "We couldn't load the places. Please try again.");
       }
     },
     [token, fail],
@@ -181,7 +176,7 @@ export function PlacesScreen() {
       setDraft(draftOf(place));
       setNotice(d.id ? `Saved ${place.name} (zone: ${place.zone.name}).` : `Added ${place.name} (zone: ${place.zone.name}).`);
     } catch (err) {
-      fail(err, "Could not save the place");
+      fail(err, "The place didn't save. Please try again.");
     } finally {
       setSaving(false);
     }

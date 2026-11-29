@@ -37,17 +37,34 @@ needs no setup.
 | Signed out after not using the site | 30 days from the last use (each use renews it) | `ADMIN_SESSION_DAYS` |
 
 You stay signed in on each browser for 30 days after you last use the site;
-there is no daily or hourly limit. The renewal token is single-use and each
-renewal gives it another 30 days. While you click or type, the site renews in
-the background (about every 10 minutes); after a pause, the first request
-renews it. Tabs of the same browser share one session (local storage, not a
-cookie), and only one tab renews at a time.
+there is no idle timeout and no daily or hourly limit. The renewal token is
+single-use and each renewal gives it another 30 days. While you click or
+type, the site renews in the background (about every 10 minutes); after a
+pause (a sleeping laptop, a background tab), the first request renews it.
+Tabs of the same browser share one session (local storage, not a cookie),
+and only one tab renews at a time.
 
-The session ends at once on **Sign out**, on **Settings → Admin users → Your
-sessions → Sign out everywhere** (every browser, this one too), or when the
-number is taken off `ADMIN_PHONE_ALLOWLIST`. Each access token names its
-login, and the server checks that login on every request, so a signed-out
-browser is refused immediately, not when its 10-minute token runs out.
+Only these end a session:
+
+- **Sign out** on that browser: it ends that browser's sign-in only; your
+  other browsers and devices stay signed in.
+- **Sign out everywhere** (Settings → Admin users → Your sessions): every
+  browser, this one too.
+- The number taken off `ADMIN_PHONE_ALLOWLIST` (an admin removed).
+- 30 days without using the site.
+
+Nothing else does: not a renewal that raced another tab, was retried, or
+arrived late (the server honours a renewal retried with the old token, and
+two renewals at once both work); not a deploy, a restart, or a new
+`JWT_SECRET` (the site just renews); not a proxy's error page. The site signs
+out only when the server answers a renewal with 401 (`code: SESSION_ENDED`).
+Each access token names its login and the server checks it on every request,
+so a signed-out browser is refused at once, not when its 10-minute token
+runs out. The session's end is reported to the site at most 20 days ahead
+(the real 30 days stay in the database), so admin-site builds from before
+2026-11-28, whose timer overflows past about 24.8 days, never misfire. Open
+tabs reload themselves soon after a deploy (when nothing is being typed), so
+nobody keeps running old code.
 
 The finance and investor portals work the same way: 30 days from the last
 use (`PORTAL_SESSION_DAYS`), ended at once by Sign out, Settings → Portal
@@ -56,7 +73,7 @@ sessions are unchanged.
 
 Why: signing in every day was a chore for people who use the site daily, and
 a lost device is now handled by "Sign out everywhere" instead of a short
-timer. ADMIN_IDLE_MINUTES and ADMIN_SESSION_MAX_HOURS are no longer read.
+timer.
 
 ## Noticing a stranger: "Admin logins"
 

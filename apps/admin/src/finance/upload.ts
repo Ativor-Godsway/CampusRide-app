@@ -27,7 +27,7 @@ async function shrinkImage(file: File): Promise<Blob> {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const i = new Image();
       i.onload = () => resolve(i);
-      i.onerror = () => reject(new Error("This photo can't be read. Try a screenshot or a JPEG."));
+      i.onerror = () => reject(new Error("We couldn't read this photo. Please try a screenshot or a JPEG."));
       i.src = url;
     });
     const size = fitWithin(img.naturalWidth, img.naturalHeight);
@@ -35,11 +35,11 @@ async function shrinkImage(file: File): Promise<Blob> {
     canvas.width = size.width;
     canvas.height = size.height;
     const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("This browser can't prepare the photo.");
+    if (!ctx) throw new Error("This browser couldn't prepare the photo. Please try another browser.");
     ctx.fillStyle = "#fff";
     ctx.fillRect(0, 0, size.width, size.height);
     ctx.drawImage(img, 0, 0, size.width, size.height);
-    return await new Promise<Blob>((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Couldn't prepare the photo."))), "image/jpeg", 0.85));
+    return await new Promise<Blob>((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("We couldn't prepare the photo. Please try again."))), "image/jpeg", 0.85));
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -48,9 +48,9 @@ async function shrinkImage(file: File): Promise<Blob> {
 /** Uploads one chosen file (photo or PDF) for a purpose; throws an Error with words for the person. */
 export async function uploadChosenFile(token: string, file: File, purpose: FinanceFilePurpose): Promise<FinanceFileMeta> {
   const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
-  if (!isPdf && !file.type.startsWith("image/") && !/\.(heic|heif|jpe?g|png|webp)$/i.test(file.name)) throw new Error("Choose a photo or a PDF.");
+  if (!isPdf && !file.type.startsWith("image/") && !/\.(heic|heif|jpe?g|png|webp)$/i.test(file.name)) throw new Error("Please choose a photo or a PDF.");
   const blob = isPdf ? file : await shrinkImage(file);
-  if (blob.size > MAX_BYTES) throw new Error("This file is too big (at most 6 MB).");
+  if (blob.size > MAX_BYTES) throw new Error("This file is too big. Please choose one under 6 MB.");
   const name = isPdf ? file.name : file.name.replace(/\.[^.]+$/, "") + ".jpg";
   const { file: meta } = await uploadFinanceFile(token, { purpose, fileName: name.slice(0, 200) || "file", dataBase64: await toBase64(blob) });
   return meta;

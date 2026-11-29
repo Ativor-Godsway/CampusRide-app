@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { addFinanceAccount, ApiError, getFinanceEntries, getFinanceSummary, type FinanceEntry, type FinanceSummary } from "../api";
+import { addFinanceAccount, getFinanceEntries, getFinanceSummary, type FinanceEntry, type FinanceSummary, friendlyError } from "../api";
 import { useToken } from "../auth";
 import { Chip } from "../components/Chip";
 import { DataTable, type Column } from "../components/DataTable";
@@ -96,7 +96,7 @@ function AddAccount({ onAdded }: { onAdded: () => void }) {
           setHolder("");
           onAdded();
         } catch (err) {
-          setError(err instanceof ApiError ? err.message : "Couldn't add the account");
+          setError(friendlyError(err, "We couldn't add the account. Please try again."));
         }
       }}
     >
@@ -132,7 +132,7 @@ function Accounts({ s }: { s: FinanceSummary }) {
               <div className="fin-balance-big num">{cedis(a.balancePesewas)}</div>
               <div className="muted small">The books say {cedis(a.expectedPesewas)}</div>
               {a.differenceText ? <Chip tone="red">{a.differenceText}</Chip> : <Chip tone="green">Matches</Chip>}
-              {a.openFlags ? <div className="fin-red small">{a.openFlags} open {a.openFlags === 1 ? "mismatch" : "mismatches"}</div> : null}
+              {a.openFlags ? <div className="fin-red small">{a.openFlags === 1 ? "1 balance to check" : `${a.openFlags} balances to check`}</div> : null}
             </>
           ) : (
             <div className="muted">No opening balance yet</div>
@@ -186,12 +186,12 @@ export function FinancePage() {
             {s.mismatches.open > 0 ? (
               <div className="alert alert-red" role="alert">
                 <strong>
-                  {s.mismatches.open} balance {s.mismatches.open === 1 ? "mismatch" : "mismatches"} not yet corrected
+                  {s.mismatches.open === 1 ? "1 balance to check" : `${s.mismatches.open} balances to check`}
                 </strong>
                 <span>
                   {s.mismatches.missingPesewas ? `${cedis(s.mismatches.missingPesewas)} missing` : ""}
                   {s.mismatches.missingPesewas && s.mismatches.extraPesewas ? " · " : ""}
-                  {s.mismatches.extraPesewas ? `${cedis(s.mismatches.extraPesewas)} extra` : ""}. Entries:{" "}
+                  {s.mismatches.extraPesewas ? `${cedis(s.mismatches.extraPesewas)} extra` : ""}. A correction entry will clear it:{" "}
                   {s.mismatches.list.map((m, i) => (
                     <span key={`${m.entryId}${m.accountId}`}>
                       {i ? ", " : ""}
@@ -208,7 +208,7 @@ export function FinancePage() {
               <StatTile label="Money in" value={cedis(s.totals.inPesewas)} note={s.totals.inByCategory.map((c) => `${c.label} ${cedis(c.pesewas)}`).join(" · ") || "Nothing in this period"} />
               <StatTile label="Money out" value={cedis(s.totals.outPesewas)} />
               <StatTile label="Transfers" value={cedis(s.totals.transferredPesewas)} note="Between accounts (not in or out)" />
-              <StatTile label="Open mismatches" value={String(s.mismatches.open)} noteTone={s.mismatches.open ? "warn" : undefined} note={s.mismatches.open ? "Shown in red until corrected" : "Every balance matches"} />
+              <StatTile label="Balances to check" value={String(s.mismatches.open)} noteTone={s.mismatches.open ? "warn" : undefined} note={s.mismatches.open ? "Shown in red until a correction clears it" : "Every balance matches"} />
             </TileRow>
             <div className="grid-2">
               <Section title="Spend by category">
@@ -217,7 +217,7 @@ export function FinancePage() {
               <Section title={canWrite ? "Record money" : "About these numbers"}>
                 {canWrite ? (
                   <div className="stack-tight">
-                    <p className="muted small">Each entry needs a receipt, the balance left and a screenshot of it. Entries are locked once submitted.</p>
+                    <p className="muted small">Each entry needs a receipt, the balance left and a screenshot of it. Entries stay as submitted; a correction fixes any mistake.</p>
                     <button type="button" className="primary-button" onClick={() => setForm({ original: null })}>
                       New entry
                     </button>
@@ -225,8 +225,8 @@ export function FinancePage() {
                   </div>
                 ) : (
                   <p className="muted small">
-                    Balances are as the finance person typed them, each with a screenshot. &ldquo;The books say&rdquo; is the opening balance plus every entry since. Any difference is flagged in red until a
-                    correction entry explains it.
+                    Balances are as the finance person typed them, each with a screenshot. &ldquo;The books say&rdquo; is the opening balance plus every entry since. Any difference shows in red until a
+                    correction explains it.
                   </p>
                 )}
               </Section>
@@ -263,7 +263,7 @@ export function FinancePage() {
                 onRowClick={(e) => setParams({ entry: e.id })}
                 rowLabel={(e) => `Open entry #${e.seq}`}
                 pageSize={50}
-                empty="No entries in this period."
+                empty="No entries in this period yet."
               />
             </Section>
             {form ? (

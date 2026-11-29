@@ -283,6 +283,7 @@ or wrong), sign-out, page view, file view and entry is in the activity log.
 | `GET /investor/kpis` | Yes | ADMIN, INVESTOR | The Overview KPIs (aggregates only). | account default |
 | `GET /investor/supply-demand` | Yes | ADMIN, INVESTOR | Supply & demand (aggregates and zone names). | account default |
 | `GET /investor/cancellations` | Yes | ADMIN, INVESTOR | Cancellation counts and reasons, without the list of rides. | account default |
+| `GET /investor/refused-bookings` | Yes | ADMIN, INVESTOR | Refused bookings on Supply & demand: counts by reason and day, top pickup zones. Anonymous. | account default |
 | `POST /activity/page-view` | Yes | ADMIN, FINANCE, INVESTOR | Records the page the caller opened (path only, no query). | account default |
 | `GET /admin/portal-users` | Yes | ADMIN | Portal users with their full numbers, and when each last signed in. | account default |
 | `POST /admin/portal-users` | Yes | ADMIN | Creates a FINANCE or INVESTOR user with a password (≥ 10 characters). Logged. | account default; plus 60 changes / 15 min |

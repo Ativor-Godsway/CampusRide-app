@@ -85,9 +85,10 @@ export class InvalidRefreshTokenError extends Error {
 /**
  * Thrown when an ALREADY-CONSUMED refresh token is presented again. Because
  * every successful refresh revokes the token it rotated out, a second use of
- * that same token means a copy is in circulation — the legitimate client and
- * an attacker cannot both hold a live copy of a one-time token. The whole
- * rotation family is revoked before this is thrown.
+ * that same token means a copy is in circulation. Rider and driver apps: the
+ * whole rotation family is revoked before this is thrown. Admin site
+ * (2026-11-29): only that stale copy is refused and the login is left alone,
+ * and a missing answer to a renewal is a retry, not this (authService.retryHead).
  *
  * Extends InvalidRefreshTokenError so existing callers keep their behaviour
  * (the route must answer identically either way — telling an attacker that

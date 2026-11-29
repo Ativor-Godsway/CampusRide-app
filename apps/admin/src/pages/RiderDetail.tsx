@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ApiError, getRiderDetail, setEarlyAccess } from "../api";
+import { getRiderDetail, setEarlyAccess, friendlyError } from "../api";
 import { useToken } from "../auth";
 import { Chip } from "../components/Chip";
 import { DataTable } from "../components/DataTable";
@@ -31,7 +31,7 @@ export function RiderDetail({ id, onClose }: { id: string; onClose: () => void }
       toast(r.earlyAccessAt ? "Early access taken away" : "Early access given");
       detail.refresh();
     } catch (err) {
-      toast(err instanceof ApiError ? err.message : "That didn't work", "bad");
+      toast(friendlyError(err, "That didn't work. Please try again."), "bad");
     } finally {
       setBusy(false);
     }

@@ -10,14 +10,12 @@ import { browserSupportsWebAuthn } from "@simplewebauthn/browser";
 import { PasswordLogin, portalHost } from "../portal/PasswordLogin";
 import { ApiError, login, requestOtp, serverIsStaging, signInWithPasskey, verifyOtp } from "../api";
 import { loginPhone } from "../lib/loginPhone";
+import { signInError } from "../lib/messages";
 import { useAuth } from "../auth";
 
-/** What the browser's own refusal means, in words ("NotAllowedError" is a cancel or a timeout). */
+/** What a passkey problem means, in calm words ("NotAllowedError" is a cancel or a timeout). */
 function passkeyProblem(err: unknown): string {
-  if (err instanceof ApiError) return err.message;
-  const name = (err as { name?: string } | null)?.name;
-  if (name === "NotAllowedError" || name === "AbortError") return "Passkey sign-in was cancelled. Try again, or use a phone code.";
-  return "Your browser couldn't use a passkey here. Use a phone code instead.";
+  return signInError(err, "passkey");
 }
 
 /**
@@ -96,7 +94,7 @@ export function LoginScreen() {
       setStep("code");
     } catch (err) {
       if (err instanceof ApiError && err.retryAfterSeconds) setResendAt(Date.now() + err.retryAfterSeconds * 1000);
-      setError(err instanceof ApiError ? err.message : "Could not send the code");
+      setError(signInError(err, "send"));
     } finally {
       setNow(Date.now());
       setBusy(false);
@@ -117,7 +115,7 @@ export function LoginScreen() {
       const result = await login(canonicalPhone, verifiedToken);
 
       if (result.user.role !== "ADMIN") {
-        setError("This account is not an administrator.");
+        setError("This number can't sign in here. Please check it and try again.");
         setStep("phone");
         setCode("");
         return;
@@ -131,7 +129,7 @@ export function LoginScreen() {
         signedInWith: "code",
       });
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not sign in");
+      setError(signInError(err, "verify"));
     } finally {
       setBusy(false);
     }
@@ -163,7 +161,7 @@ export function LoginScreen() {
 
         {showPhone ? (
           <p className="muted">
-            {passkeysWork ? "Or sign in" : "Sign in"} with the phone number of an administrator account.
+            {passkeysWork ? "Or sign in" : "Sign in"} with your phone number.
           </p>
         ) : null}
 
@@ -221,7 +219,6 @@ export function LoginScreen() {
           </p>
         ) : null}
         {!error && endedReason ? <p className="muted">{endedReason}</p> : null}
-        <p className="muted small">Administrators only. You stay signed in on this device for 30 days after you last use it. Every sign-in is recorded.</p>
         <button type="button" className="link" onClick={() => setMode("password")}>
           Finance or investor? Sign in with a password
         </button>

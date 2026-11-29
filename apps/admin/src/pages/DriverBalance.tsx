@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ApiError, getDriverLedger, waiveBalance, type LedgerEntry, type PaymentMethodLabel } from "../api";
+import { getDriverLedger, waiveBalance, type LedgerEntry, type PaymentMethodLabel, friendlyError } from "../api";
 import { useToken } from "../auth";
 import { Chip } from "../components/Chip";
 import { CsvButton } from "../components/CsvButton";
@@ -60,7 +60,7 @@ function WaiveDialog({ name, balancePesewas, onSave, onCancel }: { name: string;
             try {
               await onSave(pesewas, reason.trim());
             } catch (err) {
-              setError(err instanceof ApiError ? err.message : "The waiver wasn't saved");
+              setError(friendlyError(err, "The waiver didn't save. Please try again."));
               setBusy(false);
             }
           }}

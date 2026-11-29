@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { decodePolyline } from "@rida/shared";
-import { ApiError, cancelRideAsAdmin, cancelSeatAsAdmin, getRideDetail, type RideDetail as Detail } from "../api";
+import { cancelRideAsAdmin, cancelSeatAsAdmin, getRideDetail, type RideDetail as Detail, friendlyError } from "../api";
 import { useToken } from "../auth";
 import { Chip } from "../components/Chip";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -87,7 +87,7 @@ export function RideDetail({ id, onClose }: { id: string; onClose: () => void })
       setCancelling(null);
       detail.refresh();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "That didn't work");
+      setError(friendlyError(err, "That didn't work. Please try again."));
     } finally {
       setBusy(false);
     }

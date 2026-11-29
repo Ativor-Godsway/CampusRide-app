@@ -45,7 +45,7 @@ export function usableSession(s: Session | null | undefined): boolean {
 
 interface AuthContextValue {
   session: Session | null;
-  /** Why the last session ended, for the login screen; null after a deliberate sign-out. */
+  /** The short line the sign-in page shows after a sign-out ("Please sign in again."). */
   endedReason: string | null;
   signIn: (session: Session) => void;
   signOut: (reason?: string) => void;
@@ -126,14 +126,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [update],
   );
 
+  /**
+   * The person pressed Sign out (or signed out everywhere): ends this
+   * browser's sign-in on the server too, and only this one. This is the only
+   * place the site ends a session by itself; everything else waits for the
+   * server to say the sign-in is over (api.ts).
+   */
   const signOut = useCallback(
-    (reason?: string) => {
-      const wasSignedIn = latest.current !== null;
+    (message?: string) => {
       const refreshToken = latest.current?.refreshToken;
       const portalToken = latest.current?.kind === "portal" ? latest.current.accessToken : null;
       update(null);
-      // A screen signing out after the session already ended keeps the reason shown.
-      setEndedReason((previous) => reason ?? (wasSignedIn ? null : previous));
+      setEndedReason(message ?? "You're signed out.");
       if (refreshToken) void logout(refreshToken);
       if (portalToken) void portalLogout(portalToken);
     },

@@ -9,3 +9,6 @@ interface ImportMetaEnv {
 
 /** The commit this build came from (vite.config.ts), or "" outside Render. */
 declare const __SENTRY_RELEASE__: string;
+
+/** This build's id (vite.config.ts); dist/version.json has the deployed one. */
+declare const __BUILD_ID__: string;

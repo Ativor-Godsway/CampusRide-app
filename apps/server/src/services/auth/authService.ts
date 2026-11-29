@@ -82,7 +82,21 @@ async function issueTokens(
     ? signAccessToken({ userId: user.id, role: user.role, sid: familyId ?? created.id }, config.adminSession.accessTokenMinutes * 60)
     : signAccessToken({ userId: user.id, role: user.role });
 
-  return admin ? { accessToken, refreshToken, sessionExpiresAt: expiresAt.toISOString() } : { accessToken, refreshToken };
+  return admin ? { accessToken, refreshToken, sessionExpiresAt: reportedSessionEnd(expiresAt, now).toISOString() } : { accessToken, refreshToken };
+}
+
+/**
+ * The most a session's end is ever reported ahead to a client: 20 days,
+ * though it really lasts 30 (the database keeps the real end). Admin site
+ * builds from before 2026-11-28 set a browser timer to the reported end, and
+ * a timer longer than about 24.8 days overflows and fires at once, which
+ * signed those tabs out the moment they renewed. Each renewal reports a
+ * fresh 20 days, so a session in use never meets it.
+ */
+export const REPORTED_SESSION_END_MAX_DAYS = 20;
+
+export function reportedSessionEnd(realEnd: Date, now: Date = new Date()): Date {
+  return new Date(Math.min(realEnd.getTime(), now.getTime() + REPORTED_SESSION_END_MAX_DAYS * DAY_MS));
 }
 
 /**
@@ -268,16 +282,23 @@ export async function refresh(
   // The row this refresh uses up: normally the presented token itself.
   let consumed: { id: string } = stored;
 
-  if (stored.revokedAt) {
-    // A token rotated moments ago, presented again: the phone never got the
-    // answer to its last refresh (lost connection, timeout). Honour it by
-    // rotating the chain's live token in its place, so the user stays signed
-    // in. That token is revoked here, so whoever might hold it is caught
-    // the next time they use it.
+  if (stored.revokedAt && stored.user.role === "ADMIN") {
+    // Admin site (admins; portal users have their own sessions): a token
+    // already swapped for a new one, presented again, means the site never
+    // got the answer to its last renewal (connection lost, laptop asleep, tab
+    // in the background). Honour it by renewing the login's current token in
+    // its place (retryHead says when that's safe), so nobody is signed out
+    // because an answer went missing. A token whose login has moved on is
+    // refused, but only that copy: the login itself is left alone.
+    const head = await retryHead(prisma, stored, now);
+    if (!head) throw new RefreshTokenReuseError(stored.userId);
+    consumed = head;
+  } else if (stored.revokedAt) {
+    // Rider and driver apps (unchanged): a retry within the grace minutes is
+    // honoured; anything else is reuse of a consumed token, and the whole
+    // chain is burned, including whatever token the other party now holds.
     const head = await liveHeadOfRecentRotation(prisma, stored, now);
     if (!head) {
-      // Reuse of a consumed token — burn the whole chain, including whatever
-      // token the other party is currently holding.
       await prisma.refreshToken.updateMany({
         where: { familyId: stored.familyId, revokedAt: null },
         data: { revokedAt: now },
@@ -316,8 +337,11 @@ export async function refresh(
   // live token, so an admin's access token (checked against it) never sees
   // a gap. Both carry the same `now`, which retries rely on.
   const tokens = await issueTokens(prisma, stored.user, now, stored.familyId);
-  await prisma.refreshToken.update({
-    where: { id: consumed.id },
+  // Only if no other renewal of the same token got there first: two renewals
+  // racing (two tabs, a retry while the first is still on its way) both get
+  // working tokens for the same login instead of one ending it.
+  await prisma.refreshToken.updateMany({
+    where: { id: consumed.id, revokedAt: null },
     data: { revokedAt: now },
   });
   return tokens;
@@ -327,14 +351,9 @@ export async function refresh(
 const MAX_RETRY_HOPS = 5;
 
 /**
- * When presenting the revoked token `stored` is a retry of a rotation (see
- * refresh), the chain's live token that the retry should rotate instead;
- * otherwise null, and it is reuse.
- *
- * A rotation revokes the old row and creates the new one with the same
- * timestamp (refresh passes one `now` to both), so a revoked row's successor
- * is the family row created at its `revokedAt`. Revoked by a log out, or by
- * a burned family, there is no such row. Every step of the chain must be
+ * Rider and driver apps: when presenting the revoked token `stored` is a
+ * retry of a rotation, the chain's live token the retry should rotate
+ * instead; otherwise null, and it is reuse. Every step of the chain must be
  * within TOKEN.REFRESH_RETRY_GRACE_MINUTES, and it must end at a live token.
  */
 async function liveHeadOfRecentRotation(
@@ -357,6 +376,52 @@ async function liveHeadOfRecentRotation(
   return null;
 }
 
+
+/**
+ * Admin site: when presenting the swapped-out token `stored` is a retry of a renewal
+ * whose answer never arrived, the login's live token to renew in its place;
+ * otherwise null.
+ *
+ * A renewal swaps the old token for a new one with the same timestamp
+ * (refresh passes one `now` to both), so a swapped token's replacement is
+ * the row of its login created at its `revokedAt`. It is a retry when:
+ *   - its direct replacement is still live and was never used: the answer
+ *     went missing and nothing has happened since. However long ago (a
+ *     laptop asleep overnight): the real end is still the login's 30 days;
+ *   - or the chain of replacements ends at a live token within
+ *     TOKEN.REFRESH_RETRY_GRACE_MINUTES (a retry of a retry).
+ * Signed out (`revokedAt` with no replacement) or expired: not a retry.
+ */
+async function retryHead(
+  prisma: PrismaClient,
+  stored: { id: string; familyId: string; revokedAt: Date | null },
+  now: Date,
+): Promise<{ id: string } | null> {
+  const successorOf = (row: { id: string; familyId: string; revokedAt: Date }) =>
+    prisma.refreshToken.findFirst({
+      where: { familyId: row.familyId, createdAt: row.revokedAt, id: { not: row.id } },
+      orderBy: { createdAt: "desc" },
+      select: { id: true, familyId: true, revokedAt: true, expiresAt: true },
+    });
+  if (!stored.revokedAt) return stored;
+
+  const first = await successorOf({ ...stored, revokedAt: stored.revokedAt });
+  if (!first) return null;
+  if (!first.revokedAt && first.expiresAt > now) return first;
+
+  const oldest = now.getTime() - TOKEN.REFRESH_RETRY_GRACE_MINUTES * MINUTE_MS;
+  if (stored.revokedAt.getTime() < oldest) return null;
+  let current = first;
+  for (let hop = 0; hop < MAX_RETRY_HOPS; hop += 1) {
+    if (!current.revokedAt) return current.expiresAt > now ? current : null;
+    if (current.revokedAt.getTime() < oldest) return null;
+    const next = await successorOf({ ...current, revokedAt: current.revokedAt });
+    if (!next) return null;
+    current = next;
+  }
+  return null;
+}
+
 /** Revokes a single refresh token (e.g. on logout). Throws InvalidRefreshTokenError if unknown/already revoked. */
 export async function logout(
   prisma: PrismaClient,
@@ -368,14 +433,22 @@ export async function logout(
   const tokenHash = sha256(refreshToken);
 
   const stored = await prisma.refreshToken.findFirst({ where: { tokenHash } });
-  if (!stored || stored.revokedAt) {
+  if (!stored) {
     throw new InvalidRefreshTokenError();
   }
 
-  await prisma.refreshToken.update({
-    where: { id: stored.id },
+  // Signing out ends this device's login: every token of its chain (the one
+  // presented may already have been swapped by a renewal whose answer went
+  // missing). Other devices' logins are separate chains and are untouched;
+  // "Sign out everywhere" is how to end those.
+  const ended = await prisma.refreshToken.updateMany({
+    where: { familyId: stored.familyId, revokedAt: null },
     data: { revokedAt: now },
   });
+  if (ended.count === 0 && stored.revokedAt) {
+    throw new InvalidRefreshTokenError();
+  }
+  forgetLiveLogins();
 
   if (pushToken) {
     await prisma.pushToken.deleteMany({ where: { userId: stored.userId, token: pushToken } });

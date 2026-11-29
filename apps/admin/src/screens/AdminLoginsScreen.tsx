@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { ApiError, failureText, getRecentLogins, type AdminLoginEvent } from "../api";
-import { useAuth, useToken } from "../auth";
+import { failureText, getRecentLogins, type AdminLoginEvent } from "../api";
+import { useToken } from "../auth";
 import { dayAndTime } from "../lib/time";
 
 /** What each failure reason means, in plain words. */
@@ -54,7 +54,6 @@ function deviceOf(userAgent: string | null): string {
  */
 export function AdminLoginsScreen() {
   const token = useToken();
-  const { signOut } = useAuth();
   const [logins, setLogins] = useState<AdminLoginEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -65,15 +64,11 @@ export function AdminLoginsScreen() {
     try {
       setLogins((await getRecentLogins(token)).logins);
     } catch (err) {
-      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-        signOut();
-        return;
-      }
       setError(failureText("Loading admin sign-ins", err));
     } finally {
       setLoading(false);
     }
-  }, [token, signOut]);
+  }, [token]);
 
   useEffect(() => {
     void load();

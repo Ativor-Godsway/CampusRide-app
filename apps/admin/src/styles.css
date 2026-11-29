@@ -3425,3 +3425,25 @@ fieldset.read-only {
   padding-bottom: 12px;
   border-bottom: 1px solid var(--line);
 }
+
+/* A new deploy waiting for a safe moment to reload (lib/newVersion.tsx). */
+.new-version {
+  position: fixed;
+  right: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  z-index: 90;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 14px;
+  border-radius: var(--radius-card);
+  background: var(--white, #fff);
+  border: 1px solid var(--line);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+  font-size: 14px;
+}
+@media (max-width: 899px) {
+  .new-version {
+    bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+}

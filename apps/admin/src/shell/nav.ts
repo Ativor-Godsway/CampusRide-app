@@ -43,10 +43,10 @@ export const NAV: NavItem[] = [
 
 export type SiteRole = "ADMIN" | "FINANCE" | "INVESTOR";
 
-/** The investor's pages (read-only): the requests feed, the analytics, finance. */
+/** The investor's pages (read-only): Overview first, the requests feed, the analytics, finance. */
 export const INVESTOR_NAV: NavItem[] = [
-  { path: "/requests", label: "Requests", icon: "list", tab: true },
-  { path: "/", label: "Overview", icon: "overview", tab: true, group: "Analytics" },
+  { path: "/", label: "Overview", icon: "overview", tab: true },
+  { path: "/requests", label: "Requests", icon: "list", tab: true, group: "Activity" },
   { path: "/supply", label: "Supply & demand", icon: "chart", tab: true, group: "Analytics" },
   { path: "/cancellations", label: "Cancellations", icon: "cancel", group: "Analytics" },
   { path: "/finance", label: "Finance", icon: "cash", tab: true, group: "Money" },
@@ -60,9 +60,20 @@ export function navForRole(role: SiteRole): NavItem[] {
   return role === "INVESTOR" ? INVESTOR_NAV : role === "FINANCE" ? FINANCE_NAV : NAV;
 }
 
-/** The page a role lands on. */
+/** The page a role lands on: Overview for admins and the investor, Finance for the finance person. */
 export function homeFor(role: SiteRole): string {
-  return role === "INVESTOR" ? "/requests" : role === "FINANCE" ? "/finance" : "/";
+  return role === "FINANCE" ? "/finance" : "/";
+}
+
+/**
+ * Where to be right after signing in: the page the address already names
+ * (a link to /supply opens /supply), when this role may open it; otherwise
+ * the role's landing page. "/" is a page of its own (Overview), except for
+ * the finance person, whose landing page is Finance.
+ */
+export function afterSignIn(role: SiteRole, path: string, search = ""): string {
+  if (path === "/" || !allowedPath(role, path)) return homeFor(role);
+  return `${path}${search}`;
 }
 
 /** Whether a role may open `path` (/more is everyone's). */

@@ -8,7 +8,7 @@ import { boolean, id, integer, noInput, object, oneOf, text } from "../http/sche
 import { RULES } from "../rateLimit/rules";
 import { config } from "../config";
 import { cached, clearAdminCache } from "../services/admin/cache";
-import { accraDay, daysIn, periodKey } from "../services/admin/period";
+import { accraDay, daysIn, periodKey, type Period } from "../services/admin/period";
 import { getFarePricing, saveFarePricing } from "../services/ride/farePricing";
 import { refusedBookingCounts } from "../services/ride/refusedBookings";
 import { readSearchWindow, saveMovingFirstSettings, saveSearchWindow } from "../services/ride/searchWindow";
@@ -275,18 +275,27 @@ export function registerAdminDispatchRoutes(app: FastifyInstance, prisma: Prisma
     if (!(await requireAdmin(request, reply))) return;
     const p = periodOr400(request.query, reply);
     if (!p) return;
-    const body = await cached(`refused:${periodKey(p)}`, async () => {
-      const [counts, zones] = await Promise.all([
-        refusedBookingCounts(prisma, p, accraDay, daysIn(p)),
-        prisma.zone.findMany({ select: { id: true, name: true } }),
-      ]);
-      const zoneName = new Map(zones.map((z) => [z.id, z.name]));
-      return {
-        ...counts,
-        labels: REFUSED_BOOKING_REASON_LABELS,
-        topPickupZones: counts.topPickupZones.map((z) => ({ ...z, name: z.zoneId ? (zoneName.get(z.zoneId) ?? null) : null })),
-      };
-    });
+    const body = await refusedBookingsBody(prisma, p);
     return reply.send(body);
+  });
+}
+
+/**
+ * Refused bookings for a period (cached a minute): counts by reason and day,
+ * and the top pickup zones. Anonymous (no rider, phone or pin), so the
+ * investor portal shows the same (routes/investor.ts).
+ */
+export function refusedBookingsBody(prisma: PrismaClient, p: Period) {
+  return cached(`refused:${periodKey(p)}`, async () => {
+    const [counts, zones] = await Promise.all([
+      refusedBookingCounts(prisma, p, accraDay, daysIn(p)),
+      prisma.zone.findMany({ select: { id: true, name: true } }),
+    ]);
+    const zoneName = new Map(zones.map((z) => [z.id, z.name]));
+    return {
+      ...counts,
+      labels: REFUSED_BOOKING_REASON_LABELS,
+      topPickupZones: counts.topPickupZones.map((z) => ({ ...z, name: z.zoneId ? (zoneName.get(z.zoneId) ?? null) : null })),
+    };
   });
 }

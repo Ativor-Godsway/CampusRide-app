@@ -66,7 +66,7 @@ export function PricesCard() {
       show(await saveFarPricing(token, { ...values, farPlaces: loaded.farPlaces.map((p) => ({ id: p.id, end: p.end })) }));
       setNotice("Saved. New ride requests use these prices at once; rides already requested keep the price they were booked at.");
     } catch (err) {
-      setError(err instanceof ApiError ? failureText("Saving the prices", err) : "Saving the prices failed");
+      setError(err instanceof ApiError ? failureText("Saving the prices", err) : "The prices didn't save. Please try again.");
     } finally {
       setBusy(false);
     }
