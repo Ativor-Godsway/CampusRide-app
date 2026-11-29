@@ -973,6 +973,13 @@ export interface Cancellations {
     reasons: Array<{ reason: string; label: string; count: number }>;
     rows: DriverCancelRow[];
   };
+  /** Scheduled bookings riders cancelled in the period, free or late, and why. Absent from older servers. */
+  scheduled?: {
+    cancellations: number;
+    free: number;
+    late: number;
+    reasons: Array<{ reason: string; label: string; count: number }>;
+  };
 }
 
 export interface DriverCancelRow {
@@ -1471,6 +1478,9 @@ export interface ScheduledCarRow {
   leaveBy: string | null;
   liveReason: string | null;
   rideId: string | null;
+  /** How many times a driver gave this car back, and took it back (the log). Absent from older servers. */
+  givenBack?: number;
+  takenBack?: number;
 }
 
 export interface ScheduledDayBody {

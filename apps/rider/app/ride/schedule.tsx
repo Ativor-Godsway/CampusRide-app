@@ -201,10 +201,17 @@ export default function ScheduleScreen() {
           When do you need to be there?
         </Text>
         <View style={styles.route}>
-          <Ionicons name="ellipse" size={10} color={colors.green500} />
-          <Text variant="subhead" color="secondary" numberOfLines={1} style={styles.flex}>
-            {`${pickup?.label ?? "Pickup"} → ${dropoff?.label ?? "Drop-off"} · Shared`}
+          <View style={styles.routeIcon}>
+            <Ionicons name="navigate" size={14} color={colors.green700} />
+          </View>
+          <Text variant="subhead" numberOfLines={1} style={styles.flex}>
+            {`${pickup?.label ?? "Pickup"} → ${dropoff?.label ?? "Drop-off"}`}
           </Text>
+          <View style={styles.sharedTag}>
+            <Text variant="caption" color="brand">
+              Shared
+            </Text>
+          </View>
         </View>
 
         {data?.blockedText ? <Notice tone="warning" icon="calendar-outline" message={data.blockedText} /> : null}
@@ -309,6 +316,7 @@ export default function ScheduleScreen() {
                       style={[styles.tile, line ? styles.tileGoing : null, selected && styles.tileSelected]}
                       testID={`slot-${scheduleClock(slot.arriveBy)}`}
                     >
+                      {selected ? <Ionicons name="checkmark-circle" size={20} color={colors.green500} style={styles.tileCheck} /> : null}
                       <Text variant="title2" tabular numberOfLines={1} color={selected ? "brand" : "default"}>
                         {scheduleTime(slot.arriveBy)}
                       </Text>
@@ -332,9 +340,12 @@ export default function ScheduleScreen() {
             ) : null}
 
             <View style={styles.seatsRow}>
-              <Text variant="subhead" color="secondary" style={styles.flex}>
-                Bringing a friend?
-              </Text>
+              <View style={styles.flex}>
+                <Text variant="bodyStrong">Bringing a friend?</Text>
+                <Text variant="caption" color="tertiary">
+                  Up to {MAX_SHARED_BOOKING_SEATS} seats in one booking
+                </Text>
+              </View>
               <Stepper value={seats} min={1} max={MAX_SHARED_BOOKING_SEATS} format={seatsWord} onChange={setSeats} accessibilityLabel="Seats in this booking" testID="schedule-seats" />
             </View>
           </>
@@ -342,9 +353,12 @@ export default function ScheduleScreen() {
       </ScrollView>
       <View style={styles.footer}>
         {pickupLine ? (
-          <Text variant="caption" color="secondary" style={styles.centered}>
-            {pickupLine}
-          </Text>
+          <View style={styles.pickupLine}>
+            <Ionicons name="notifications-outline" size={14} color={colors.green700} />
+            <Text variant="caption" color="secondary">
+              {pickupLine}
+            </Text>
+          </View>
         ) : null}
         <Button label={label} onPress={next} disabled={!chosenSlot || fare === null || blocked} />
         {fare !== null ? (
@@ -360,7 +374,9 @@ export default function ScheduleScreen() {
 const styles = StyleSheet.create({
   page: { backgroundColor: colors.surface },
   content: { padding: spacing.gutter, gap: spacing[3], paddingBottom: spacing[8] },
-  route: { flexDirection: "row", alignItems: "center", gap: spacing[2] },
+  route: { flexDirection: "row", alignItems: "center", gap: spacing[2], paddingVertical: spacing[2], paddingHorizontal: spacing[3], borderRadius: radii.full, backgroundColor: colors.surface2 },
+  routeIcon: { width: 24, height: 24, borderRadius: radii.full, backgroundColor: colors.green50, alignItems: "center", justifyContent: "center" },
+  sharedTag: { paddingHorizontal: spacing[2], paddingVertical: 2, borderRadius: radii.full, backgroundColor: colors.green50 },
   flex: { flex: 1 },
   loading: { gap: spacing[3], marginTop: spacing[2] },
   days: { gap: spacing[2], marginTop: spacing[2] },
@@ -388,9 +404,11 @@ const styles = StyleSheet.create({
   },
   tileGoing: { backgroundColor: colors.green50 },
   tileSelected: { borderColor: colors.green500, backgroundColor: colors.green50 },
+  tileCheck: { position: "absolute", top: spacing[2], right: spacing[2] },
   sooner: { flexDirection: "row", alignItems: "center", gap: spacing[2], padding: spacing[3], borderRadius: radii.md, backgroundColor: colors.green50 },
   soonerText: { flex: 1, color: colors.green700 },
-  seatsRow: { flexDirection: "row", alignItems: "center", marginTop: spacing[3] },
+  seatsRow: { flexDirection: "row", alignItems: "center", gap: spacing[3], marginTop: spacing[3], padding: spacing[4], borderRadius: radii.lg, backgroundColor: colors.surface2 },
+  pickupLine: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing[1] },
   footer: { paddingHorizontal: spacing.gutter, paddingTop: spacing[3], paddingBottom: spacing[2], gap: spacing[1], borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line },
   centered: { textAlign: "center" },
 });

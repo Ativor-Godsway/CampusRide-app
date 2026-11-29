@@ -89,6 +89,18 @@ export function CancellationsPage() {
                 />
               </Section>
             </div>
+            {d.scheduled ? (
+              <Section title={`Scheduled rides cancelled by riders · ${count(d.scheduled.cancellations)}`}>
+                <p className="muted small">
+                  Bookings for later, cancelled before the ride started: {count(d.scheduled.free)} free, {count(d.scheduled.late)} late (a strike). Counted by when the rider cancelled, apart from the requests above.
+                </p>
+                {d.scheduled.reasons.length ? (
+                  <BarList items={d.scheduled.reasons.map((r) => ({ label: r.label, value: r.count }))} summary="Scheduled ride cancellations by reason" />
+                ) : (
+                  <p className="muted">No scheduled rides cancelled in this period.</p>
+                )}
+              </Section>
+            ) : null}
             {d.driverCancels ? (
               <Section title={`Pickups cancelled by drivers · ${count(d.driverCancels.count)}`}>
                 <p className="muted small">

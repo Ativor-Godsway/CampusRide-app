@@ -167,8 +167,10 @@ export default function ScheduleConfirmScreen() {
 function Fact({ icon, text, note }: { icon: keyof typeof Ionicons.glyphMap; text: string; note?: string }) {
   return (
     <View style={styles.fact}>
-      <Ionicons name={icon} size={20} color={colors.ink2} />
-      <View style={styles.flex}>
+      <View style={styles.factIcon}>
+        <Ionicons name={icon} size={18} color={colors.green700} />
+      </View>
+      <View style={[styles.flex, styles.factText]}>
         <Text variant="subhead">{text}</Text>
         {note ? (
           <Text variant="caption" color="tertiary">
@@ -191,7 +193,9 @@ const styles = StyleSheet.create({
   dot: { width: 12, height: 12, borderRadius: 6 },
   line: { width: 2, height: 18, backgroundColor: colors.line, marginLeft: 5, marginVertical: 2 },
   flex: { flex: 1 },
-  facts: { gap: spacing[3] },
-  fact: { flexDirection: "row", alignItems: "center", gap: spacing[3] },
+  facts: { gap: spacing[4], padding: spacing[4], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.line },
+  fact: { flexDirection: "row", alignItems: "flex-start", gap: spacing[3] },
+  factText: { minHeight: 32, justifyContent: "center" },
+  factIcon: { width: 32, height: 32, borderRadius: radii.full, backgroundColor: colors.green50, alignItems: "center", justifyContent: "center" },
   footer: { paddingHorizontal: spacing.gutter, paddingTop: spacing[3], paddingBottom: spacing[2], borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line },
 });

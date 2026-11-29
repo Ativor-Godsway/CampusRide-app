@@ -18,7 +18,8 @@ export async function scheduledDayForAdmin(prisma: PrismaClient, day: string | n
   const to = new Date(from.getTime() + DAY_MS);
   const recentFrom = new Date(from.getTime() - 13 * DAY_MS);
 
-  const [cars, strikes, blocked, recentBookings, recentCars, recentStrikes] = await Promise.all([
+  const dayCarIds = (await prisma.scheduledCar.findMany({ where: { arriveBy: { gte: from, lt: to } }, select: { id: true } })).map((c) => c.id);
+  const [cars, strikes, blocked, recentBookings, recentCars, recentStrikes, handBacks] = await Promise.all([
     prisma.scheduledCar.findMany({
       where: { arriveBy: { gte: from, lt: to } },
       include: { bookings: true, driver: { select: { name: true } } },
@@ -32,7 +33,14 @@ export async function scheduledDayForAdmin(prisma: PrismaClient, day: string | n
     }),
     prisma.scheduledCar.findMany({ where: { arriveBy: { gte: recentFrom, lt: to } }, select: { arriveBy: true, status: true, acceptedAt: true, startedAt: true } }),
     prisma.scheduleStrike.findMany({ where: { createdAt: { gte: recentFrom, lt: to } }, select: { createdAt: true } }),
+    // Drivers giving cars back and taking them again (the log), per car of the day.
+    prisma.scheduledRideEvent.groupBy({
+      by: ["carId", "kind"],
+      where: { kind: { in: ["DRIVER_CANCELLED", "TAKEN_BACK"] }, carId: { in: dayCarIds } },
+      _count: { _all: true },
+    }),
   ]);
+  const handBack = (carId: string, kind: string) => handBacks.find((h) => h.carId === carId && h.kind === kind)?._count._all ?? 0;
 
   const bookings = cars.flatMap((c) => c.bookings);
   const kept = bookings.filter((b) => b.status !== "CANCELLED");
@@ -70,6 +78,8 @@ export async function scheduledDayForAdmin(prisma: PrismaClient, day: string | n
         leaveBy: c.leaveBy?.toISOString() ?? null,
         liveReason: c.liveReason,
         rideId: c.rideId,
+        givenBack: handBack(c.id, "DRIVER_CANCELLED"),
+        takenBack: handBack(c.id, "TAKEN_BACK"),
       },
     ]);
   }

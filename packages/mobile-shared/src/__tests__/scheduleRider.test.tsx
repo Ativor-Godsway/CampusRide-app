@@ -12,7 +12,7 @@ import { freshLaunch, storeRefreshToken } from "./routes";
 // The rider app's real screens.
 import ScheduleScreen, { dayChoice, tileWidth } from "../../../../apps/rider/app/ride/schedule";
 import ScheduleConfirmScreen, { confirmTimeWords } from "../../../../apps/rider/app/ride/schedule-confirm";
-import { UpcomingRideCard, cancelQuestion } from "../../../../apps/rider/components/schedule/UpcomingRideCard";
+import { ScheduledRideDetails, UpcomingRideCard, cancelQuestion, cardTimeLine } from "../../../../apps/rider/components/schedule/UpcomingRideCard";
 import { ScheduleIntroSheet } from "../../../../apps/rider/components/schedule/ScheduleIntroSheet";
 
 /**
@@ -275,46 +275,99 @@ describe("confirm words", () => {
 });
 
 describe("the Home card", () => {
-  it("seats filled, status, driver and car, pickup window, I'm coming and Cancel", async () => {
-    await freshLaunch();
-    server = installFakeServer("RIDER");
+  it("simple: the pickup time, from → to, and the driver once assigned; a tap opens the details", async () => {
+    const onPress = jest.fn();
     await render(
       <Root>
-        <UpcomingRideCard booking={BOOKING} />
+        <UpcomingRideCard booking={BOOKING} onPress={onPress} />
       </Root>,
     );
-    expect(screen.getByText("3 of 4 seats filled")).toBeOnTheScreen();
-    expect(screen.getByText("Car confirmed")).toBeOnTheScreen();
-    expect(screen.getByText("Kofi · a silver Toyota Vitz · GT 1234-24")).toBeOnTheScreen();
-    expect(screen.getByText("Be ready 8:38–8:45 AM at Akuafo Hall")).toBeOnTheScreen();
-    expect(screen.getByText("I'm coming")).toBeOnTheScreen();
-    expect(screen.getByText("Cancel")).toBeOnTheScreen();
+    expect(screen.getByText("Pickup 8:38 AM · Tomorrow")).toBeOnTheScreen();
+    expect(screen.getByText("Akuafo Hall → Balme Library")).toBeOnTheScreen();
+    expect(screen.getByText("Kofi is your driver")).toBeOnTheScreen();
+    // Nothing else on the card.
+    expect(screen.queryByText("3 of 4 seats filled")).toBeNull();
+    expect(screen.queryByText("Cancel ride")).toBeNull();
+    await act(async () => void (await fireEvent.press(screen.getByTestId("upcoming-scheduled-ride"))));
+    expect(onPress).toHaveBeenCalled();
   });
 
-  it("waiting for riders: no driver yet, no I'm coming", async () => {
+  it("no driver yet: the estimated pickup and the status", async () => {
     await render(
       <Root>
-        <UpcomingRideCard booking={{ ...BOOKING, state: "WAITING_FOR_RIDERS", driver: null, pickupWindow: null, carSeatsTaken: 1 }} />
+        <UpcomingRideCard booking={{ ...BOOKING, state: "WAITING_FOR_RIDERS", driver: null, pickupWindow: null, pickupAround: tomorrow(8, 41) }} onPress={() => {}} />
       </Root>,
     );
+    expect(screen.getByText("Pickup 8:41 AM · Tomorrow")).toBeOnTheScreen();
     expect(screen.getByText("Waiting for riders")).toBeOnTheScreen();
-    expect(screen.getByText("1 of 4 seats filled")).toBeOnTheScreen();
-    expect(screen.queryByText("I'm coming")).toBeNull();
-  });
-
-  it("no driver yet: about when pickup is, and until when cancelling is free", async () => {
-    await render(
-      <Root>
-        <UpcomingRideCard booking={{ ...BOOKING, state: "WAITING_FOR_RIDERS", driver: null, pickupWindow: null, pickupAround: tomorrow(8, 41) }} />
-      </Root>,
-    );
-    expect(screen.getByText("Pickup around 8:41 AM. We'll remind you 30 min before.")).toBeOnTheScreen();
-    expect(screen.getByText(/^Free to cancel until 8:30 AM/)).toBeOnTheScreen();
+    // An older server sends no estimate: the arrive-by time.
+    expect(cardTimeLine({ arriveBy: tomorrow(9), pickupWindow: null }, Date.now())).toBe("Arrive by 9:00 AM · Tomorrow");
   });
 
   it("the cancel question says free, or a strike", () => {
     expect(cancelQuestion(BOOKING, Date.parse(tomorrow(8, 0)))).toMatch(/free/);
     expect(cancelQuestion(BOOKING, Date.parse(tomorrow(8, 40)))).toMatch(/strike/);
+  });
+});
+
+describe("the details sheet", () => {
+  async function details(booking: ScheduledBookingView, onDone = jest.fn()) {
+    await freshLaunch();
+    server = installFakeServer("RIDER");
+    await storeRefreshToken(server.issue().refreshToken);
+    const Signed = () => (useAuth().user ? <ScheduledRideDetails booking={booking} onDone={onDone} /> : null);
+    await render(
+      <Root>
+        <Signed />
+      </Root>,
+    );
+    await screen.findByText("Arrive by", {}, { timeout: 8000 });
+    return onDone;
+  }
+
+  it("arrive-by, pickup, seats and price, driver and car, free to cancel until, I'm coming and Cancel", async () => {
+    await details(BOOKING);
+    expect(screen.getByText(/^Tomorrow 9:00 AM$/)).toBeOnTheScreen();
+    expect(screen.getByText("Be ready")).toBeOnTheScreen();
+    expect(screen.getByText("8:38–8:45 AM")).toBeOnTheScreen();
+    expect(screen.getByText("1 seat · GH₵7 cash")).toBeOnTheScreen();
+    expect(screen.getByText("3 of 4 seats filled")).toBeOnTheScreen();
+    expect(screen.getByText("Kofi")).toBeOnTheScreen();
+    expect(screen.getByText("a silver Toyota Vitz")).toBeOnTheScreen();
+    expect(screen.getByText("GT 1234-24")).toBeOnTheScreen();
+    expect(screen.getByText(/^Free to cancel until 8:30 AM/)).toBeOnTheScreen();
+    expect(screen.getByText("I'm coming")).toBeOnTheScreen();
+    expect(screen.getByText("Cancel ride")).toBeOnTheScreen();
+  });
+
+  it("no driver yet: pickup around, and no I'm coming", async () => {
+    await details({ ...BOOKING, state: "WAITING_FOR_RIDERS", driver: null, pickupWindow: null, pickupAround: tomorrow(8, 41), carSeatsTaken: 1 });
+    expect(screen.getByText("Pickup around")).toBeOnTheScreen();
+    expect(screen.getByText("8:41 AM")).toBeOnTheScreen();
+    expect(screen.getByText("We confirm your driver as the car fills.")).toBeOnTheScreen();
+    expect(screen.queryByText("I'm coming")).toBeNull();
+  });
+
+  it("Cancel asks first, then why (with Class time changed), and sends the reason", async () => {
+    let sent: unknown = null;
+    const onDone = await details(BOOKING);
+    server.routes["POST /rides/scheduled/b1/cancel"] = (body) => {
+      sent = body;
+      return { cancelled: true, strike: false, blockedUntil: null };
+    };
+    await act(async () => void (await fireEvent.press(screen.getByText("Cancel ride"))));
+    expect(await screen.findByText("Cancel your 9:00 AM ride?")).toBeOnTheScreen();
+    expect(screen.getByText("Keep my ride")).toBeOnTheScreen();
+    await act(async () => void (await fireEvent.press(screen.getByText("Cancel ride"))));
+    expect(await screen.findByText("Why are you cancelling?")).toBeOnTheScreen();
+    expect(screen.getByText("Changed plans")).toBeOnTheScreen();
+    // A driver has accepted: "Driver asked me to cancel" is offered; nobody is on the way, so no "Driver too slow".
+    expect(screen.getByText("Driver asked me to cancel")).toBeOnTheScreen();
+    expect(screen.queryByText("Driver too slow")).toBeNull();
+    await act(async () => void (await fireEvent.press(screen.getByText("Class time changed"))));
+    await act(async () => void (await fireEvent.press(screen.getByText("Cancel ride"))));
+    await waitFor(() => expect(sent).toEqual({ reason: "CLASS_TIME_CHANGED", note: null }));
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
   });
 });
 

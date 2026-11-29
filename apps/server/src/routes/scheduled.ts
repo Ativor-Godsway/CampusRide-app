@@ -5,8 +5,11 @@ import {
   SCHEDULE_ACCEPTED_VIA,
   SCHEDULE_PATHS,
   SCHEDULE_SETTING_FIELDS,
+  RIDER_CANCEL_NOTE_MAX,
+  SCHEDULED_CANCEL_REASONS,
   isValidBookingSeats,
   parsePickupNote,
+  parseScheduledCancelInput,
   scheduleSettingsProblem,
   type ScheduleAcceptedVia,
   type ScheduleSettings,
@@ -61,6 +64,7 @@ const SCHEMAS = {
   },
   mine: noInput,
   bookingAction: { params: idParams, body: empty },
+  riderCancel: { params: idParams, body: object({ reason: oneOf(SCHEDULED_CANCEL_REASONS, { nullable: true }), note: text(RIDER_CANCEL_NOTE_MAX + 50, { nullable: true }) }) },
   driverList: noInput,
   accept: { params: idParams, body: object({ source: oneOf(SCHEDULE_ACCEPTED_VIA) }) },
   driverCancel: { params: idParams, body: empty },
@@ -173,14 +177,16 @@ export function registerScheduledRoutes(app: FastifyInstance, prisma: PrismaClie
     });
   });
 
-  /** Cancel: free until 30 minutes before, then a strike. */
+  /** Cancel: free until 30 minutes before, then a strike. The reason (optional) is feedback only. */
   app.post(
     "/rides/scheduled/:id/cancel",
-    { ...signedIn, preValidation: bodyOptional, schema: SCHEMAS.bookingAction, config: { limits: { user: [RULES.rideCancel] } } },
+    { ...signedIn, preValidation: bodyOptional, schema: SCHEMAS.riderCancel, config: { limits: { user: [RULES.rideCancel] } } },
     async (request, reply) => {
       if (!role(request, reply, "RIDER")) return;
+      const why = parseScheduledCancelInput(request.body);
+      if (!why.ok) return reply.code(400).send({ error: why.error, code: "INVALID_CANCEL_REASON" });
       try {
-        const result = await cancelScheduledBooking(prisma, request.user!.userId, (request.params as { id: string }).id);
+        const result = await cancelScheduledBooking(prisma, request.user!.userId, (request.params as { id: string }).id, new Date(), why);
         return reply.send({ cancelled: true, strike: result.strike, blockedUntil: result.blockedUntil?.toISOString() ?? null });
       } catch (err) {
         return refuse(reply, err);

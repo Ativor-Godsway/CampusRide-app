@@ -31,7 +31,9 @@ import {
   ScheduleError,
   UPCOMING_CAR_STATUSES,
   bookedOf,
+  canTakeBack,
   estimatedPickupAt,
+  lastGiveBacks,
   leaveByForCar,
   stopOrder,
   lockedTotal,
@@ -223,6 +225,11 @@ export async function offerCar(prisma: PrismaClient, car: CarWithBookings, now: 
  * A driver accepts a scheduled car: it is theirs (one conditional UPDATE,
  * first wins). Refused: not online, not offered yet, taken, too close to a
  * scheduled car they already hold. Riders hear who and their pickup window.
+ *
+ * Take-back (2026-11-30): a driver who gave a car back may take it again,
+ * offered at the moment or not, while no other driver has taken it and it
+ * hasn't started (core.canTakeBack). Logged as TAKEN_BACK. Every other rule
+ * (online, the gap between their scheduled cars) still applies.
  */
 export async function acceptScheduledCar(
   prisma: PrismaClient,
@@ -242,7 +249,8 @@ export async function acceptScheduledCar(
   if (car.status !== "OPEN") {
     throw new ScheduleError("SCHEDULE_TAKEN", car.status === "ACCEPTED" ? "Another driver has just taken this trip." : "This scheduled trip isn't available any more.");
   }
-  if (!car.offeredAt) throw new ScheduleError("NOT_OFFERED", "This scheduled trip isn't open to drivers yet.");
+  const takeBack = canTakeBack(car, driverUserId, (await lastGiveBacks(prisma, [carId])).get(carId), now);
+  if (!car.offeredAt && !takeBack) throw new ScheduleError("NOT_OFFERED", "This scheduled trip isn't open to drivers yet.");
   const held = await prisma.scheduledCar.findMany({ where: { driverId: driverUserId, status: "ACCEPTED" }, select: { arriveBy: true } });
   if (scheduleOverlaps(car.arriveBy.getTime(), held.map((h) => h.arriveBy.getTime()), s)) {
     throw new ScheduleError("SCHEDULE_OVERLAP", scheduleOverlapText(s));
@@ -254,7 +262,7 @@ export async function acceptScheduledCar(
     data: { status: "ACCEPTED", driverId: driverUserId, acceptedAt: now, acceptedVia: via, leaveBy, driverRemindedAt: null },
   });
   if (count === 0) throw new ScheduleError("SCHEDULE_TAKEN", "Another driver has just taken this trip.");
-  await logScheduleEvent(prisma, { carId, kind: "ACCEPTED", detail: via ?? undefined });
+  await logScheduleEvent(prisma, takeBack ? { carId, kind: "TAKEN_BACK", detail: driverUserId } : { carId, kind: "ACCEPTED", detail: via ?? undefined });
 
   const accepted = (await loadCar(prisma, carId))!;
   const name = firstName((await prisma.user.findUnique({ where: { id: driverUserId }, select: { name: true } }))?.name) || "Your driver";

@@ -60,7 +60,7 @@ export function ScheduledCarCard({
   }
 
   function giveBack() {
-    Alert.alert(`Give back your ${scheduleClock(car.arriveBy)} trip?`, "The riders are told we're finding them a new driver.", [
+    Alert.alert(`Give back your ${scheduleClock(car.arriveBy)} trip?`, "The riders are told we're finding them a new driver. You can take it back from Schedule while no other driver has it.", [
       { text: "Keep it", style: "cancel" },
       {
         text: "Give back",
@@ -164,14 +164,21 @@ export function ScheduledCarCard({
         ) : null}
 
         {car.note ? (
-          <Text variant="caption" color={planning ? "secondary" : "warning"}>
+          <Text variant="caption" color={planning || car.takeBack ? "secondary" : "warning"}>
             {car.note}
           </Text>
         ) : null}
         {planning ? null : car.mine ? (
           <Button label="Give back" variant="text" size="md" loading={busy} onPress={giveBack} />
         ) : (
-          <Button label={`Accept · ${formatCedis(car.farePesewas)}`} size="md" disabled={!car.canAccept} loading={busy} onPress={() => void accept()} />
+          <Button
+            label={`${car.takeBack ? "Take it back" : "Accept"} · ${formatCedis(car.farePesewas)}`}
+            size="md"
+            icon={car.takeBack ? "arrow-undo-outline" : undefined}
+            disabled={!car.canAccept}
+            loading={busy}
+            onPress={() => void accept()}
+          />
         )}
       </View>
     </View>

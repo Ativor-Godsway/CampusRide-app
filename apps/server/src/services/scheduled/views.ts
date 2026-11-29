@@ -15,6 +15,7 @@ import {
   splitFare,
   SCHEDULE_DAYS,
   SCHEDULE_TOMORROW_NOTE,
+  SCHEDULE_TAKE_BACK_NOTE,
   type DriverScheduledCarView,
   type GroupableBooking,
   type ScheduleOptions,
@@ -23,7 +24,7 @@ import {
 } from "@rida/shared";
 import { readServiceHours } from "../service/serviceHours";
 import { getZoneMap } from "../zones/zoneCache";
-import { bookedOf, estimatedPickupAt, groupable, lockedTotal, seatsOf, stopOrder, tripMinutesFor, zoneNeighbours, type CarWithBookings } from "./core";
+import { bookedOf, canTakeBack, estimatedPickupAt, lastGiveBacks, groupable, lockedTotal, seatsOf, stopOrder, tripMinutesFor, zoneNeighbours, type CarWithBookings } from "./core";
 import { scheduleSettings } from "./settings";
 
 const DAY_MS = 24 * 60 * 60_000;
@@ -115,15 +116,38 @@ export async function driverSchedule(prisma: PrismaClient, driverUserId: string,
     }),
   ]);
   const online = Boolean(driver?.isApproved && driver.isOnline);
+  // Cars this driver gave back and may take again (not offered right now, or offered: either way they show).
+  // (Upcoming open cars first, then their give-backs: both small sets.)
+  const upcomingOpen = await prisma.scheduledCar.findMany({
+    where: { status: "OPEN", driverId: null, arriveBy: { gt: now, lt: new Date(tomorrowStart.getTime() + DAY_MS) } },
+    include: { bookings: { where: { status: "BOOKED" }, orderBy: { createdAt: "asc" } } },
+  });
+  const lastBack = await lastGiveBacks(prisma, upcomingOpen.map((c) => c.id));
+  const backCars = upcomingOpen.filter((c) => c.bookings.length > 0 && canTakeBack(c, driverUserId, lastBack.get(c.id), now));
+  const takeBackIds = new Set(backCars.map((c) => c.id));
   // Review demo drivers never see real riders' cars.
-  const openCars = driver?.user.isReviewDemo ? [] : open;
+  const openCars = driver?.user.isReviewDemo
+    ? []
+    : [...open, ...backCars.filter((c) => !open.some((o) => o.id === c.id))].sort((a, b) => a.arriveBy.getTime() - b.arriveBy.getTime());
   const planningCars = driver?.user.isReviewDemo ? [] : planning;
   const heldTimes = held.map((c) => c.arriveBy.getTime());
   const ctx = { viewerId: driverUserId, held: heldTimes, online, now };
   return {
     online,
     mine: await Promise.all(held.map((c) => driverCarView(prisma, c, ctx))),
-    open: await Promise.all(openCars.map((c) => driverCarView(prisma, c, ctx))),
+    open: await Promise.all(
+      openCars.map(async (c) => {
+        const view = await driverCarView(prisma, c, ctx);
+        if (!takeBackIds.has(c.id)) return view;
+        const overlap = scheduleOverlaps(c.arriveBy.getTime(), heldTimes, scheduleSettings());
+        return {
+          ...view,
+          takeBack: true,
+          canAccept: online && !overlap,
+          note: overlap ? scheduleOverlapText(scheduleSettings()) : !online ? "Go online to take it back." : SCHEDULE_TAKE_BACK_NOTE,
+        };
+      }),
+    ),
     tomorrow: await Promise.all(
       planningCars.map(async (c) => ({ ...(await driverCarView(prisma, c, ctx)), canAccept: false, note: SCHEDULE_TOMORROW_NOTE })),
     ),

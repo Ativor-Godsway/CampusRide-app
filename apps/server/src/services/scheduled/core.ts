@@ -122,6 +122,38 @@ export async function estimatedPickupAt(
   return new Date(leaveByFor(car.arriveBy.getTime(), trip, Math.max(1, bookings.length), scheduleSettings()));
 }
 
+/**
+ * Take-back (2026-11-30): who last gave each of these cars back, if the car's
+ * latest driver event is a give-back (DRIVER_CANCELLED, detail = the driver).
+ * An accept or take-back after it (by anyone) ends it. Read from the
+ * analysis log, which records every give-back and take-back.
+ */
+export async function lastGiveBacks(prisma: PrismaClient, carIds: readonly string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (carIds.length === 0) return out;
+  const events = await prisma.scheduledRideEvent.findMany({
+    where: { carId: { in: [...carIds] }, kind: { in: ["DRIVER_CANCELLED", "ACCEPTED", "TAKEN_BACK"] } },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: { carId: true, kind: true, detail: true },
+  });
+  const seen = new Set<string>();
+  for (const e of events) {
+    if (seen.has(e.carId)) continue;
+    seen.add(e.carId);
+    if (e.kind === "DRIVER_CANCELLED" && e.detail) out.set(e.carId, e.detail);
+  }
+  return out;
+}
+
+/**
+ * Whether this driver may take this car back: they gave it back last, no one
+ * has taken it since (it's still OPEN with no driver), and it hasn't started
+ * (not past its time; a car that went live or started isn't OPEN).
+ */
+export function canTakeBack(car: Pick<ScheduledCar, "status" | "driverId" | "arriveBy">, driverUserId: string, gaveBackBy: string | undefined, now: Date): boolean {
+  return car.status === "OPEN" && car.driverId === null && gaveBackBy === driverUserId && now < car.arriveBy;
+}
+
 type Db = PrismaClient | Prisma.TransactionClient;
 
 /** One line in the analysis log. Never throws (a failed log line never undoes a booking). */
