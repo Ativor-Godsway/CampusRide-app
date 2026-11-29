@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react";
-import { ApiError, submitFinanceEntry, type FinanceEntry, type FinanceEntryType, type FinanceFileMeta, type FinanceMethod, type FinanceSummary } from "../api";
+import { ApiError, submitFinanceEntry, type FinanceEntry, type FinanceEntryType, type FinanceFileMeta, type FinanceMethod, type FinanceSummary, friendlyError } from "../api";
 import { useToken } from "../auth";
 import { DetailDrawer } from "../components/DetailDrawer";
 import { cedis, parseCedis } from "../lib/money";
@@ -43,7 +43,8 @@ function FilePicker({ label, purpose, files, onAdd, onRemove, multiple = false }
     try {
       for (const f of Array.from(list)) onAdd(await uploadChosenFile(token, f, purpose));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Upload failed");
+      // Our own words for a file we couldn't use; the server's only when they're for people.
+      setError(err instanceof ApiError || !(err instanceof Error) ? friendlyError(err, "The upload didn't work. Please try again.") : err.message);
     } finally {
       setBusy(false);
     }
@@ -103,21 +104,21 @@ export function EntryForm({ summary, original, onClose, onDone }: { summary: Fin
   const needsDetail = type === "IN" || type === "OUT" || type === "TRANSFER";
 
   function problem(): string | null {
-    if (type !== "CORRECTION" && !accountId) return "Pick an account.";
-    if (type === "TRANSFER" && (!toAccountId || toAccountId === accountId)) return "Pick a different account the money went to.";
-    if (pesewas === null || pesewas < 0 || (pesewas === 0 && needsDetail)) return "Type the amount.";
-    if (!when) return "Give the date and time.";
+    if (type !== "CORRECTION" && !accountId) return "Please pick an account.";
+    if (type === "TRANSFER" && (!toAccountId || toAccountId === accountId)) return "Please pick the account the money went to.";
+    if (pesewas === null || pesewas < 0 || (pesewas === 0 && needsDetail)) return "Please enter the amount.";
+    if (!when) return "Please add the date and time.";
     if (needsDetail) {
-      if (type !== "TRANSFER" && !category) return "Pick a category.";
-      if (!description.trim()) return "Write a short description.";
-      if (!counterparty.trim()) return type === "IN" ? "Say who the money came from." : "Say who it was paid to.";
-      if (!method) return "Pick MoMo, bank or cash.";
-      if (receipts.length === 0) return "Upload at least one receipt.";
+      if (type !== "TRANSFER" && !category) return "Please pick a category.";
+      if (!description.trim()) return "Please add a short description.";
+      if (!counterparty.trim()) return type === "IN" ? "Please say who the money came from." : "Please say who it was paid to.";
+      if (!method) return "Please pick MoMo, bank or cash.";
+      if (receipts.length === 0) return "Please add at least one receipt.";
     }
-    if (type === "CORRECTION" && !reason.trim()) return "Say why this needs correcting.";
+    if (type === "CORRECTION" && !reason.trim()) return "Please say why this needs correcting.";
     for (const a of touched) {
-      if (type !== "OPENING" && parseCedis(balances[a] ?? "") === null) return `Type the balance left on ${name(a)}.`;
-      if (!shots[a]) return `Upload a screenshot of the ${name(a)} balance.`;
+      if (type !== "OPENING" && parseCedis(balances[a] ?? "") === null) return `Please enter the balance left on ${name(a)}.`;
+      if (!shots[a]) return `Please add a screenshot of the ${name(a)} balance.`;
     }
     return null;
   }
@@ -143,7 +144,7 @@ export function EntryForm({ summary, original, onClose, onDone }: { summary: Fin
       });
       onDone(entry);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Couldn't submit the entry");
+      setError(friendlyError(err, "The entry didn't save. Please try again."));
       setReview(false);
     } finally {
       setBusy(false);
@@ -153,10 +154,10 @@ export function EntryForm({ summary, original, onClose, onDone }: { summary: Fin
   const types: FinanceEntryType[] = original ? ["CORRECTION"] : [...(opened.length ? (["OUT", "IN"] as const) : []), ...(opened.length > 1 ? (["TRANSFER"] as const) : []), ...(notOpened.length ? (["OPENING"] as const) : [])];
 
   return (
-    <DetailDrawer title={original ? `Correct entry #${original.seq}` : "New entry"} subtitle="Once submitted, an entry can't be changed or deleted." onClose={onClose} wide>
+    <DetailDrawer title={original ? `Correct entry #${original.seq}` : "New entry"} subtitle="Entries stay as submitted. If something's wrong later, add a correction." onClose={onClose} wide>
       {review ? (
         <div className="stack">
-          <h3>Check before submitting</h3>
+          <h3>Does this look right?</h3>
           <dl className="fin-review">
             <dt>Kind</dt>
             <dd>{TYPE_WORDS[type]}</dd>
@@ -202,10 +203,10 @@ export function EntryForm({ summary, original, onClose, onDone }: { summary: Fin
               </Fragment>
             ))}
           </dl>
-          <p className="muted small">The system checks the balance against the books and flags any difference in red. You can&apos;t edit or delete an entry afterwards.</p>
+          <p className="muted small">We&apos;ll check the balance against the books and show any difference in red. Entries stay as submitted; to fix a mistake later, add a correction.</p>
           <div className="row-buttons">
             <button type="button" className="primary-button" disabled={busy} onClick={() => void submit()}>
-              {busy ? "Submitting…" : "Submit for good"}
+              {busy ? "Submitting…" : "Submit entry"}
             </button>
             <button type="button" className="tonal-button" disabled={busy} onClick={() => setReview(false)}>
               Back

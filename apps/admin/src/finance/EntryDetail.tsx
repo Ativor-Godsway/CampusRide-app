@@ -45,14 +45,14 @@ export function EntryDetail({ id, canWrite, onClose, onCorrect, onOpen }: { id: 
   const token = useToken();
   const data = usePolled(() => getFinanceEntry(token, id).then((r) => r.entry), `entry:${id}`, undefined, "Loading the entry");
   return (
-    <DetailDrawer title={`Entry #${data.data?.seq ?? ""}`} subtitle="Locked: entries can't be changed or deleted." onClose={onClose} wide>
+    <DetailDrawer title={`Entry #${data.data?.seq ?? ""}`} subtitle="Entries stay as submitted. A correction fixes any mistake." onClose={onClose} wide>
       <Loaded {...data} onRetry={data.refresh}>
         {(e) => (
           <div className="stack">
             {e.flagged ? (
               <div className="alert alert-red" role="alert">
-                <strong>Mismatch</strong>
-                <span>The balance typed doesn&apos;t match the books. Only a correction entry clears this.</span>
+                <strong>This balance needs a look</strong>
+                <span>The balance typed is different from the books. A correction entry will clear this.</span>
               </div>
             ) : null}
             <dl className="fin-review">

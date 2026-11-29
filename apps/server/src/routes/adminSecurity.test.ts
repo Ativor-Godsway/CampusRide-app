@@ -13,7 +13,7 @@ import { DummyPaymentService } from "../services/payment/DummyPaymentService";
 import { CapturingOtpService } from "../services/auth/testFixtures";
 import { registerAuthRoutes } from "./auth";
 import { signAccessToken, signVerificationToken } from "../services/auth/tokens";
-import { forgetLiveLogins, refresh } from "../services/auth/authService";
+import { forgetLiveLogins, refresh, reportedSessionEnd } from "../services/auth/authService";
 import { adminPhoneAllowed, maskPhone } from "../services/auth/adminAccess";
 import { forgetAccount } from "../services/auth/accountStatus";
 import { createTestUser } from "../services/ride/testFixtures";
@@ -171,7 +171,8 @@ describe("admin sessions: 30 days from the last use", () => {
     expect(access.sid).toBe(stored.familyId);
     expect(stored.expiresAt.getTime() - before).toBeGreaterThanOrEqual(30 * DAY - 5_000);
     expect(stored.expiresAt.getTime() - before).toBeLessThanOrEqual(30 * DAY + 5_000);
-    expect(Math.abs(Date.parse(body.sessionExpiresAt) - stored.expiresAt.getTime())).toBeLessThan(1_000);
+    // Reported to the site as at most 20 days ahead; the database keeps the real 30.
+    expect(Math.abs(Date.parse(body.sessionExpiresAt) - (before + 20 * DAY))).toBeLessThan(5_000);
   });
 
   it("each renewal moves the end 30 days ahead: used every few weeks, it never ends", async () => {
@@ -181,7 +182,91 @@ describe("admin sessions: 30 days from the last use", () => {
     for (const day of [29, 58, 87]) {
       const at = new Date(t0 + day * DAY);
       tokens = await refresh(prisma, tokens.refreshToken, at);
-      expect(Date.parse(tokens.sessionExpiresAt!) - at.getTime()).toBeGreaterThanOrEqual(30 * DAY - 1_000);
+      const live = await prisma.refreshToken.findFirstOrThrow({ where: { userId: admin.id, revokedAt: null }, orderBy: { createdAt: "desc" } });
+      expect(live.expiresAt.getTime() - at.getTime()).toBeGreaterThanOrEqual(30 * DAY - 1_000);
+      expect(Date.parse(tokens.sessionExpiresAt!) - at.getTime()).toBe(20 * DAY);
+    }
+  });
+
+  it("never reports an end more than 20 days ahead (old tabs' timers overflow past ~24.8 days)", () => {
+    const now = new Date("2026-11-29T10:00:00Z");
+    expect(reportedSessionEnd(new Date(now.getTime() + 30 * DAY), now).getTime() - now.getTime()).toBe(20 * DAY);
+    expect(reportedSessionEnd(new Date(now.getTime() + 3 * DAY), now).getTime() - now.getTime()).toBe(3 * DAY);
+    expect(20 * DAY).toBeLessThan(2 ** 31 - 1);
+  });
+
+  it("two tabs renewing the same token at once: both get working tokens, the login stays", async () => {
+    const admin = await account("ADMIN");
+    const login = (await loginRequest(admin.phone)).json();
+    const [a, b] = await Promise.all([refresh(prisma, login.refreshToken), refresh(prisma, login.refreshToken)]);
+    for (const t of [a, b]) {
+      expect((await get("/admin/drivers/pending", t.accessToken)).statusCode).toBe(200);
+      const next = await refresh(prisma, t.refreshToken);
+      expect((await get("/admin/drivers/pending", next.accessToken)).statusCode).toBe(200);
+    }
+  });
+
+  it("a renewal whose answer was lost is honoured when retried, even hours later (laptop asleep)", async () => {
+    const admin = await account("ADMIN");
+    const login = (await loginRequest(admin.phone)).json();
+    // The server renewed, but the answer never reached the site (network error).
+    await refresh(prisma, login.refreshToken);
+    // Retried 8 hours later with the old token: still signed in.
+    const later = new Date(Date.now() + 8 * 60 * 60_000);
+    const retried = await refresh(prisma, login.refreshToken, later);
+    expect(retried.accessToken).toBeTruthy();
+    const again = await refresh(prisma, retried.refreshToken, new Date(later.getTime() + 60_000));
+    expect(again.refreshToken).toBeTruthy();
+    // And the route answers a genuinely ended login with code SESSION_ENDED, the only thing the site signs out on.
+    await app.inject({ method: "POST", url: "/auth/logout", payload: { refreshToken: again.refreshToken } });
+    const ended = await app.inject({ method: "POST", url: "/auth/refresh", payload: { refreshToken: again.refreshToken } });
+    expect(ended.statusCode).toBe(401);
+    expect(ended.json().code).toBe("SESSION_ENDED");
+  });
+
+  it("a stale copy of a token is refused without signing the real holder out", async () => {
+    const admin = await account("ADMIN");
+    const login = (await loginRequest(admin.phone)).json();
+    const t1 = await refresh(prisma, login.refreshToken);
+    const t2 = await refresh(prisma, t1.refreshToken);
+    // The original token's login has moved on twice, and long ago: refused.
+    await expect(refresh(prisma, login.refreshToken, new Date(Date.now() + 60 * 60_000))).rejects.toMatchObject({ name: "RefreshTokenReuseError" });
+    // The real holder carries on.
+    expect((await refresh(prisma, t2.refreshToken)).accessToken).toBeTruthy();
+  });
+
+  it("signing out in one browser leaves the other browsers signed in", async () => {
+    const admin = await account("ADMIN");
+    const chrome = (await loginRequest(admin.phone)).json();
+    const safari = (await loginRequest(admin.phone)).json();
+    const out = await app.inject({ method: "POST", url: "/auth/logout", payload: { refreshToken: safari.refreshToken } });
+    expect(out.statusCode).toBe(200);
+    forgetLiveLogins();
+    expect((await get("/admin/drivers/pending", safari.accessToken)).statusCode).toBe(401);
+    expect((await get("/admin/drivers/pending", chrome.accessToken)).statusCode).toBe(200);
+    expect((await refresh(prisma, chrome.refreshToken)).accessToken).toBeTruthy();
+  });
+
+  it("signing out with a token a lost renewal already swapped still ends that browser's login", async () => {
+    const admin = await account("ADMIN");
+    const login = (await loginRequest(admin.phone)).json();
+    const renewed = await refresh(prisma, login.refreshToken); // answer "lost": the site still holds the old token
+    const out = await app.inject({ method: "POST", url: "/auth/logout", payload: { refreshToken: login.refreshToken } });
+    expect(out.statusCode).toBe(200);
+    await expect(refresh(prisma, renewed.refreshToken)).rejects.toBeTruthy();
+  });
+
+  it("a deploy with a new JWT_SECRET doesn't sign anyone out: the old access token is refused, renewal works", async () => {
+    const admin = await account("ADMIN");
+    const login = (await loginRequest(admin.phone)).json();
+    const before = config.jwtSecret;
+    (config as { jwtSecret: string }).jwtSecret = `${before}-rotated`;
+    try {
+      expect((await get("/admin/drivers/pending", login.accessToken)).statusCode).toBe(401);
+      const renewed = await refresh(prisma, login.refreshToken);
+      expect((await get("/admin/drivers/pending", renewed.accessToken)).statusCode).toBe(200);
+    } finally {
+      (config as { jwtSecret: string }).jwtSecret = before;
     }
   });
 

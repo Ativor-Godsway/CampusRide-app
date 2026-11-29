@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ApiError, createPortalUser, getPortalUsers, setPortalPassword, setPortalUserActive, signOutPortalUserEverywhere, type PortalRole, type PortalUserRow } from "../api";
+import { createPortalUser, getPortalUsers, setPortalPassword, setPortalUserActive, signOutPortalUserEverywhere, type PortalRole, type PortalUserRow, friendlyError } from "../api";
 import { useToken } from "../auth";
 import { Chip } from "../components/Chip";
 import { useToast } from "../components/Toast";
@@ -45,7 +45,7 @@ function UserRow({ user, onChanged }: { user: PortalUserRow; onChanged: () => vo
       setPassword("");
       onChanged();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "That didn't work");
+      setError(friendlyError(err, "That didn't work. Please try again."));
     } finally {
       setBusy(false);
     }
@@ -140,7 +140,7 @@ export function PortalUsersCard() {
       setPassword("");
       users.refresh();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Couldn't add them");
+      setError(friendlyError(err, "We couldn't add them. Please try again."));
     } finally {
       setBusy(false);
     }

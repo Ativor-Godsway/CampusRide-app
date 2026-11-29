@@ -9,16 +9,14 @@ import {
   type BroadcastAudience,
 } from "@rida/shared";
 import {
-  ApiError,
   getBroadcasts,
   previewAudience,
   sendBroadcast,
   sendTestToMe,
   type AudiencePreview,
   type Broadcast,
-  type BroadcastHistory,
-} from "../api";
-import { useAuth, useToken } from "../auth";
+  type BroadcastHistory, friendlyError } from "../api";
+import { useToken } from "../auth";
 import { dayAndTime } from "../lib/time";
 
 const AUDIENCES: BroadcastAudience[] = ["RIDERS", "DRIVERS", "EVERYONE", "PHONE"];
@@ -35,7 +33,7 @@ interface Pending {
 const STATUS_LABEL: Record<Broadcast["status"], string> = {
   SENDING: "Sending…",
   SENT: "Sent",
-  FAILED: "Failed",
+  FAILED: "Didn't send",
   INTERRUPTED: "Interrupted",
 };
 
@@ -53,7 +51,6 @@ const STATUS_BADGE: Record<Broadcast["status"], string> = {
  */
 export function NotificationsScreen() {
   const token = useToken();
-  const { signOut } = useAuth();
   const [history, setHistory] = useState<BroadcastHistory | null>(null);
   const [audience, setAudience] = useState<BroadcastAudience>("RIDERS");
   const [phone, setPhone] = useState("");
@@ -71,11 +68,7 @@ export function NotificationsScreen() {
     try {
       await action();
     } catch (err) {
-      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-        signOut();
-        return;
-      }
-      setError(err instanceof ApiError ? err.message : "The request failed");
+      setError(friendlyError(err, "Something went wrong. Please try again."));
     } finally {
       setBusy(false);
     }
@@ -306,7 +299,7 @@ export function NotificationsScreen() {
                 <th>Text</th>
                 <th>Devices</th>
                 <th>Delivered</th>
-                <th>Failed</th>
+                <th>Not delivered</th>
                 <th>Status</th>
               </tr>
             </thead>

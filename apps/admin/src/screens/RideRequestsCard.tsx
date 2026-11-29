@@ -50,7 +50,7 @@ export function RideRequestsCard() {
       show(await saveDispatchSettings(token, parsed, { movingFirstEnabled: movingFirst, autoAddDefault }));
       setNotice("Saved. It applies at once, to requests already searching too.");
     } catch (err) {
-      setError(err instanceof ApiError ? failureText("Saving the ride request settings", err) : "Saving failed");
+      setError(err instanceof ApiError ? failureText("Saving the ride request settings", err) : "That didn't save. Please try again.");
     } finally {
       setBusy(false);
     }

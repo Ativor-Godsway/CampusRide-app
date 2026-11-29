@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ApiError, approveDriver, getDriverDetail, getDriverTrail, rejectDriver, suspendDriver, unsuspendDriver, type TrailPoint } from "../api";
+import { approveDriver, getDriverDetail, getDriverTrail, rejectDriver, suspendDriver, unsuspendDriver, type TrailPoint, friendlyError } from "../api";
 import { useToken } from "../auth";
 import { Chip } from "../components/Chip";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -44,7 +44,7 @@ function Trail({ driverId, days }: { driverId: string; days: string[] }) {
           try {
             setPoints((await getDriverTrail(token, driverId, day)).points);
           } catch (err) {
-            setError(err instanceof ApiError ? err.message : "Couldn't load the trail");
+            setError(friendlyError(err, "We couldn't load the route. Please try again."));
           } finally {
             setBusy(false);
           }
@@ -149,7 +149,7 @@ export function DriverDetail({ id, onClose }: { id: string; onClose: () => void 
       detail.refresh();
       refreshSummary();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "That didn't work");
+      setError(friendlyError(err, "That didn't work. Please try again."));
     } finally {
       setBusy(false);
     }

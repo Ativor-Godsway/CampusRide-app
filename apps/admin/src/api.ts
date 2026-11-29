@@ -20,6 +20,7 @@ import {
 } from "@simplewebauthn/browser";
 
 import { investorMaskingOn, maskPayload } from "./lib/investor";
+import { logDetail } from "./lib/log";
 
 const API_URL = (import.meta.env.VITE_API_URL ?? "http://localhost:3000").replace(/\/$/, "");
 
@@ -42,21 +43,66 @@ function post<T>(token: string, path: string, body: unknown = {}): Promise<T> {
   return request<T>(path, { method: "POST", body: JSON.stringify(body) }, token);
 }
 
-/** The words for a request that got no answer: which request, and what that can mean. The query is left out (it can hold a phone number). */
+/** What a request that got no answer at all says to the person. The details go to the console. */
 export function noAnswerMessage(method: string, path: string): string {
-  return `No answer from the API for ${method.toUpperCase()} ${path.split("?")[0]}: the browser blocked the request or the connection dropped`;
+  logDetail(`No answer for ${method.toUpperCase()} ${path.split("?")[0]} (offline, or the browser blocked it)`);
+  return OFFLINE_TEXT;
+}
+
+export const OFFLINE_TEXT = "We can't reach CampusRide right now. Check your connection and try again.";
+export const GENERIC_TEXT = "Something went wrong. Please try again.";
+export const SIGNED_OUT_TEXT = "Please sign in again.";
+
+/**
+ * A server sentence that is fine to show a person: our own plain-English
+ * answers ("Upload at least one receipt."). Anything that looks technical
+ * (field names, codes, "ISO", brackets) is not.
+ */
+export function readableServerText(text: string): boolean {
+  return (
+    text.length > 0 &&
+    text.length <= 200 &&
+    /^[A-Z"“]/.test(text) &&
+    /[.!?]$/.test(text) &&
+    !/[_{}<>[\]=]|\b(ISO|HTTP|API|JSON|null|undefined|id|ids|token|schema|required|must be|Prisma|Error)\b/.test(text)
+  );
 }
 
 /**
- * What a section shows when its request fails: which section, what went
- * wrong, and the HTTP status ("Saving launch mode failed: Admin role
- * required (HTTP 403)"), or that there was no answer at all (status 0).
+ * The words a person sees when a request fails: short, kind, and saying what
+ * to do next. Never a status code or a raw server message; those go to the
+ * console. `fallback` is used when there's nothing more specific to say.
  */
-export function failureText(section: string, err: unknown, fallback = "something went wrong"): string {
+export function friendlyError(err: unknown, fallback: string = GENERIC_TEXT): string {
   if (err instanceof ApiError) {
-    return `${section} failed: ${err.message}${err.status > 0 ? ` (HTTP ${err.status})` : " (no HTTP response)"}`;
+    if (err.status > 0) logDetail(`[api] ${err.status}${err.code ? ` ${err.code}` : ""}: ${err.message}`);
+    if (err.status === 0) return OFFLINE_TEXT;
+    if (err.status === 429) return err.retryAfterSeconds && err.retryAfterSeconds > 90 ? `Too many tries. Please wait ${Math.ceil(err.retryAfterSeconds / 60)} minutes and try again.` : "Too many tries. Please wait a minute and try again.";
+    if (err.status === 401) return SIGNED_OUT_TEXT;
+    if (err.status === 403) return "You don't have access to this.";
+    if (err.status === 404) return "We couldn't find that. It may have been removed.";
+    if (err.status >= 500) return "Something went wrong on our side. Please try again in a moment.";
+    if (readableServerText(err.message)) return err.message;
+    return fallback;
   }
-  return `${section} failed: ${fallback}`;
+  if (err) logDetail("[api]", err);
+  return fallback;
+}
+
+/**
+ * What a section shows when its request fails. Loading: "We couldn't load
+ * this. Please try again." Saving: the friendly reason, or "That didn't save.
+ * Please try again." (`section` stays in the console, for whoever debugs it.)
+ */
+export function failureText(section: string, err: unknown, fallback?: string): string {
+  const loading = /^Loading/i.test(section);
+  const base = fallback ?? (loading ? "We couldn't load this. Please try again." : "That didn't save. Please try again.");
+  if (err instanceof ApiError) logDetail(`[api] ${section}`);
+  if (err instanceof ApiError && err.status >= 400 && err.status < 500 && ![401, 403, 404, 429].includes(err.status)) {
+    return readableServerText(err.message) ? err.message : base;
+  }
+  const text = friendlyError(err, base);
+  return text === GENERIC_TEXT ? base : text;
 }
 
 export class ApiError extends Error {
@@ -107,10 +153,16 @@ function inRenewLock<T>(work: () => Promise<T>): Promise<T> {
 }
 
 /**
- * Renews the access token. One renewal at a time, across every tab: refresh
- * tokens are single-use, and two tabs presenting the same one would look
- * like theft to the server and end the session. A tab that waited while
- * another renewed just takes the tokens it stored.
+ * Renews the access token. One renewal at a time, across every tab (refresh
+ * tokens are single-use); a tab that waited while another renewed just takes
+ * the tokens it stored.
+ *
+ * Only one answer ends the session: the server saying the sign-in is over
+ * (401 from /auth/refresh: signed out, signed out everywhere, account
+ * removed, or 30 days unused). Anything else (offline, a deploy or restart,
+ * a proxy's error page, too many tries, a renewal answer that never arrived)
+ * keeps the session and tries again on the next request; the server honours
+ * a renewal retried with the old token.
  */
 function renewAccessToken(): Promise<string | null> {
   if (renewing) return renewing;
@@ -127,20 +179,24 @@ function renewAccessToken(): Promise<string | null> {
       sessionHooks?.onRenewed(tokens);
       return tokens.accessToken;
     } catch (err) {
-      if (err instanceof ApiError && err.status === 429) throw err;
-      // Offline or the server restarting: not a sign-out; the next renewal tries again.
-      if (err instanceof ApiError && (err.status === 0 || err.status >= 500)) throw err;
-      sessionHooks?.onEnded(
-        err instanceof ApiError && err.code === "ADMIN_SESSION_ENDED"
-          ? "Your admin session has ended. Please sign in again."
-          : "You were signed out (after 30 days without using the site, or someone signed you out everywhere). Please sign in again.",
-      );
-      return null;
+      if (sessionEndedAnswer(err)) {
+        // Another tab may have renewed meanwhile: then this was a stale copy, not the end.
+        const after = sessionHooks?.current();
+        if (after?.refreshToken && after.refreshToken !== now.refreshToken) return after.accessToken;
+        sessionHooks?.onEnded(SIGNED_OUT_TEXT);
+        return null;
+      }
+      throw err;
     }
   }).finally(() => {
     renewing = null;
   });
   return renewing;
+}
+
+/** The server's answer to a renewal that means the sign-in is over (and nothing else does). */
+export function sessionEndedAnswer(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 401;
 }
 
 /**
@@ -175,12 +231,20 @@ async function request<T>(path: string, init: RequestInit = {}, token?: string, 
   }
 
   const text = await res.text();
-  const body = text ? (JSON.parse(text) as unknown) : {};
+  // A proxy's error page during a deploy isn't JSON: read it as "no details".
+  let body: unknown = {};
+  try {
+    body = text ? (JSON.parse(text) as unknown) : {};
+  } catch {
+    body = {};
+  }
+  const code = typeof (body as { code?: unknown }).code === "string" ? ((body as { code: string }).code) : null;
 
-  // A portal session (finance, investor) isn't renewed: once the server ends it, sign out.
-  if (res.status === 401 && token?.startsWith("crp_")) {
-    sessionHooks?.onEnded("You were signed out (after 30 days without using the site, or the admin signed you out). Please sign in again.");
-  } else if (res.status === 401 && token && !retried) {
+  // A portal session (finance, investor) is renewed by the server on each
+  // request; it is over only when the server says so with this code.
+  if (res.status === 401 && token?.startsWith("crp_") && code === "PORTAL_SESSION_ENDED") {
+    sessionHooks?.onEnded(SIGNED_OUT_TEXT);
+  } else if (res.status === 401 && token && !token.startsWith("crp_") && !retried) {
     const renewed = await renewAccessToken();
     if (renewed) return request<T>(path, init, renewed, true);
   }
@@ -201,8 +265,7 @@ async function request<T>(path: string, init: RequestInit = {}, token?: string, 
       typeof body === "object" && body !== null && "error" in body
         ? String((body as { error: unknown }).error)
         : `Request failed (${res.status})`;
-    const code = (body as { code?: unknown }).code;
-    throw new ApiError(message, res.status, null, typeof code === "string" ? code : null);
+    throw new ApiError(message, res.status, null, code);
   }
 
   // A change was saved (any write to /admin/…): Settings closes its editor and shows "Saved".
@@ -1338,7 +1401,7 @@ export interface RefusedBookings {
   labels: Record<string, string>;
 }
 
-export const getRefusedBookings = (token: string, period: string) => get<RefusedBookings>(token, `/admin/refused-bookings?${period}`);
+export const getRefusedBookings = (token: string, period: string) => get<RefusedBookings>(token, `${analyticsBase}/refused-bookings?${period}`);
 
 // ─── Ride requests: the search window (2026-11-25) ──────────────────────────
 

@@ -70,7 +70,7 @@ export function ZoneNeighboursCard() {
       show(await saveZoneNeighbours(token, [...pairs].map(split)));
       setNotice("Saved. New requests are offered by these neighbours within a minute.");
     } catch (err) {
-      setError(err instanceof ApiError ? failureText("Saving zone neighbours", err) : "Saving zone neighbours failed");
+      setError(err instanceof ApiError ? failureText("Saving zone neighbours", err) : "The zone neighbours didn't save. Please try again.");
     } finally {
       setBusy(false);
     }

@@ -10,6 +10,7 @@ import { getCommissionTerms } from "../services/commission/settings";
 import { FEED_STATUSES, requestsFeed, type FeedStatus } from "../services/investor/requestsFeed";
 import { periodOr400 } from "./adminDashboard";
 import { cancellationsBody, supplyDemandBody } from "./adminInsights";
+import { refusedBookingsBody } from "./adminDispatch";
 
 /**
  * The investor portal's data (admins can open it too):
@@ -18,6 +19,7 @@ import { cancellationsBody, supplyDemandBody } from "./adminInsights";
  *   GET /investor/kpis            the Overview KPIs, exactly the admin's numbers
  *   GET /investor/supply-demand   Supply & demand, exactly the admin's numbers
  *   GET /investor/cancellations   Cancellations: the counts and reasons, without the list of rides
+ *   GET /investor/refused-bookings   Refused bookings (on Supply & demand): counts only, anonymous
  *
  * NOTHING personal is ever sent from here: no rider or driver names, phone
  * numbers, plates, photos, exact GPS points, notes, chats or account ids.
@@ -77,6 +79,12 @@ export function registerInvestorRoutes(app: FastifyInstance, prisma: PrismaClien
     const p = periodOr400(request.query, reply);
     if (!p) return;
     return reply.send(await supplyDemandBody(prisma, p));
+  });
+
+  app.get("/investor/refused-bookings", { ...gate, schema: SCHEMAS.period }, async (request, reply) => {
+    const p = periodOr400(request.query, reply);
+    if (!p) return;
+    return reply.send(await refusedBookingsBody(prisma, p));
   });
 
   app.get("/investor/cancellations", { ...gate, schema: SCHEMAS.period }, async (request, reply) => {

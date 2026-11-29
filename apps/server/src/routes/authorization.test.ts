@@ -249,6 +249,7 @@ const ROUTE_ACCESS: Record<string, Access> = {
   "GET /investor/kpis": "staff",
   "GET /investor/supply-demand": "staff",
   "GET /investor/cancellations": "staff",
+  "GET /investor/refused-bookings": "staff",
   "POST /activity/page-view": "staff",
   "GET /admin/portal-users": "admin",
   "POST /admin/portal-users": "admin",
@@ -277,6 +278,7 @@ const STAFF_ROLES: Record<string, ReadonlyArray<"ADMIN" | "FINANCE" | "INVESTOR"
   "GET /investor/kpis": ["ADMIN", "INVESTOR"],
   "GET /investor/supply-demand": ["ADMIN", "INVESTOR"],
   "GET /investor/cancellations": ["ADMIN", "INVESTOR"],
+  "GET /investor/refused-bookings": ["ADMIN", "INVESTOR"],
   "POST /activity/page-view": ["ADMIN", "FINANCE", "INVESTOR"],
 };
 

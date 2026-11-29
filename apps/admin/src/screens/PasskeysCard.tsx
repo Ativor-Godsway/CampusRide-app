@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { browserSupportsWebAuthn } from "@simplewebauthn/browser";
 import { ApiError, addPasskey, failureText, getPasskeys, removePasskey, type Passkey } from "../api";
-import { useAuth, useToken } from "../auth";
+import { useToken } from "../auth";
 import { dayAndTime, shortDay } from "../lib/time";
 
 /** A starting name for a passkey made on this device. */
@@ -23,7 +23,6 @@ function deviceName(): string {
  */
 export function PasskeysCard() {
   const token = useToken();
-  const { signOut } = useAuth();
   const [passkeys, setPasskeys] = useState<Passkey[] | null>(null);
   const [name, setName] = useState(deviceName);
   const [error, setError] = useState<string | null>(null);
@@ -38,19 +37,15 @@ export function PasskeysCard() {
     try {
       await action();
     } catch (err) {
-      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-        signOut();
-        return;
-      }
       const browserName = (err as { name?: string } | null)?.name;
       setError(
         err instanceof ApiError
           ? failureText(section, err)
           : browserName === "InvalidStateError"
-            ? "This device already has a passkey for your account."
+            ? "This device already has a passkey for you. You're all set."
             : browserName === "NotAllowedError" || browserName === "AbortError"
-              ? "Cancelled."
-              : "The passkey couldn't be added.",
+              ? "That was cancelled. You can try again any time."
+              : "The passkey couldn't be added. Please try again.",
       );
     } finally {
       setBusy(false);

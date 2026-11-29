@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allowedPath, homeFor, navForRole } from "../shell/nav";
+import { afterSignIn, allowedPath, homeFor, navForRole } from "../shell/nav";
 import { usableSession, type Session } from "../auth";
 import { portalHost } from "./PasswordLogin";
 import { fitWithin } from "../finance/upload";
@@ -17,9 +17,23 @@ describe("each role lands only on its own pages", () => {
   });
 
   it("investor: requests, analytics and finance; no admin pages", () => {
-    expect(homeFor("INVESTOR")).toBe("/requests");
+    expect(homeFor("INVESTOR")).toBe("/");
+    expect(navForRole("INVESTOR")[0]!.path).toBe("/");
     for (const p of ["/requests", "/", "/supply", "/cancellations", "/finance"]) expect(allowedPath("INVESTOR", p)).toBe(true);
     for (const p of ["/rides", "/riders", "/drivers", "/live", "/settings", "/activity", "/money"]) expect(allowedPath("INVESTOR", p)).toBe(false);
+  });
+
+  it("after signing in: the linked page when allowed, else the landing page", () => {
+    expect(afterSignIn("INVESTOR", "/")).toBe("/");
+    expect(afterSignIn("INVESTOR", "/supply", "?from=x")).toBe("/supply?from=x");
+    expect(afterSignIn("INVESTOR", "/requests")).toBe("/requests");
+    expect(afterSignIn("INVESTOR", "/settings")).toBe("/");
+    expect(afterSignIn("FINANCE", "/")).toBe("/finance");
+    expect(afterSignIn("FINANCE", "/supply")).toBe("/finance");
+    expect(afterSignIn("FINANCE", "/finance", "?entry=abc")).toBe("/finance?entry=abc");
+    expect(afterSignIn("ADMIN", "/")).toBe("/");
+    expect(afterSignIn("ADMIN", "/activity")).toBe("/activity");
+    expect(navForRole("ADMIN")[0]!.path).toBe("/");
   });
 
   it("admin: everything, plus Finance and the Activity log", () => {

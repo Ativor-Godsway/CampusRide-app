@@ -183,6 +183,21 @@ describe("portal sign-in", () => {
     expect((await signIn(isaac.phone, "a brand new password")).statusCode).toBe(200);
   });
 
+  it("an unknown portal token says the session is over (the site signs out only on that code)", async () => {
+    const res = await app.inject({ method: "GET", url: "/portal/me", headers: bearer(`crp_${"0".repeat(64)}`) });
+    expect(res.statusCode).toBe(401);
+    expect(res.json().code).toBe("PORTAL_SESSION_ENDED");
+  });
+
+  it("signing out in one browser leaves the same person's other browsers signed in", async () => {
+    const bill = await createPortalUser("FINANCE", "Bill Two Browsers");
+    const chrome = await tokenFor(bill.phone);
+    const safari = await tokenFor(bill.phone);
+    await app.inject({ method: "POST", url: "/portal/auth/logout", headers: bearer(safari), payload: {} });
+    expect((await app.inject({ method: "GET", url: "/portal/me", headers: bearer(safari) })).statusCode).toBe(401);
+    expect((await app.inject({ method: "GET", url: "/portal/me", headers: bearer(chrome) })).statusCode).toBe(200);
+  });
+
   it("sign-out ends the session", async () => {
     const bill = await createPortalUser("FINANCE", "Bill Out");
     const token = await tokenFor(bill.phone);

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { GHANA_PHONE_EXAMPLE, normalizeGhanaPhone, retryAfterText } from "@rida/shared";
-import { ApiError, clearRateLimits, getRateLimits, type RateLimitLookup } from "../api";
-import { useAuth, useToken } from "../auth";
+import { clearRateLimits, getRateLimits, type RateLimitLookup, friendlyError } from "../api";
+import { useToken } from "../auth";
 import { Chip } from "../components/Chip";
 
 /**
@@ -12,7 +12,6 @@ import { Chip } from "../components/Chip";
  */
 export function RateLimitsScreen({ phone: initialPhone, embedded = false }: { phone?: string; embedded?: boolean } = {}) {
   const token = useToken();
-  const { signOut } = useAuth();
   const [phone, setPhone] = useState(initialPhone ?? "");
   const [result, setResult] = useState<RateLimitLookup | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -26,11 +25,7 @@ export function RateLimitsScreen({ phone: initialPhone, embedded = false }: { ph
     try {
       await action();
     } catch (err) {
-      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-        signOut();
-        return;
-      }
-      setError(err instanceof ApiError ? err.message : "The request failed");
+      setError(friendlyError(err, "Something went wrong. Please try again."));
     } finally {
       setBusy(false);
     }

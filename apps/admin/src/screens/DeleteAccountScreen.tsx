@@ -1,14 +1,12 @@
 import { useEffect, useState } from "react";
 import { GHANA_PHONE_EXAMPLE, normalizeGhanaPhone } from "@rida/shared";
 import {
-  ApiError,
   deleteAccountByEmail,
   lookUpForDeletion,
   sendDeletionCode,
   verifyDeletionCode,
-  type DeletionLookup,
-} from "../api";
-import { useAuth, useToken } from "../auth";
+  type DeletionLookup, friendlyError } from "../api";
+import { useToken } from "../auth";
 import { shortDay } from "../lib/time";
 
 /**
@@ -21,7 +19,6 @@ import { shortDay } from "../lib/time";
  */
 export function DeleteAccountScreen({ phone: initialPhone }: { phone?: string } = {}) {
   const token = useToken();
-  const { signOut } = useAuth();
   const [phone, setPhone] = useState(initialPhone ?? "");
   const [result, setResult] = useState<DeletionLookup | null>(null);
   const [codeSent, setCodeSent] = useState<{ phone: string; minutes: number } | null>(null);
@@ -45,11 +42,7 @@ export function DeleteAccountScreen({ phone: initialPhone }: { phone?: string } 
     try {
       await action();
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        signOut();
-        return;
-      }
-      setError(err instanceof ApiError ? err.message : "The request failed");
+      setError(friendlyError(err, "Something went wrong. Please try again."));
     } finally {
       setBusy(false);
     }

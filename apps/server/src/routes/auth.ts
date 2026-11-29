@@ -459,12 +459,14 @@ export function registerAuthRoutes(
         // learns nothing about whether they tripped the detector.
         request.log.warn(
           { userId: err.userId, event: "refresh_token_reuse" },
-          "Refresh token reuse detected — revoked the entire token family",
+          "Stale refresh token presented (its login has moved on); refused it, the login is untouched",
         );
-        return reply.code(401).send({ error: err.message });
+        return reply.code(401).send({ error: err.message, code: "SESSION_ENDED" });
       }
       if (err instanceof InvalidRefreshTokenError) {
-        return reply.code(401).send({ error: err.message });
+        // The only answer that means "this sign-in is over": the token is
+        // unknown, signed out, ended everywhere, or 30 days unused.
+        return reply.code(401).send({ error: err.message, code: "SESSION_ENDED" });
       }
       throw err;
     }

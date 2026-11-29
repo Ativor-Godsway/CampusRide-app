@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ApiError, fetchFinanceFile, type FinanceFileMeta } from "../api";
+import { fetchFinanceFile, type FinanceFileMeta, friendlyError } from "../api";
 import { useToken } from "../auth";
 
 /** "312 KB". */
@@ -29,7 +29,7 @@ export function FileView({ file }: { file: FinanceFileMeta }) {
         made = URL.createObjectURL(blob);
         setUrl(made);
       })
-      .catch((err) => setError(err instanceof ApiError ? err.message : "Couldn't open the file"));
+      .catch((err) => setError(friendlyError(err, "We couldn't open this file. Please try again.")));
     return () => {
       gone = true;
       if (made) URL.revokeObjectURL(made);
@@ -50,7 +50,7 @@ export function FileView({ file }: { file: FinanceFileMeta }) {
       a.remove();
       window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Couldn't open the file");
+      setError(friendlyError(err, "We couldn't open this file. Please try again."));
     }
   }
 

@@ -49,7 +49,9 @@ export async function requireStaff(request: FastifyRequest, reply: FastifyReply)
   if (token.startsWith("crp_")) {
     const result = isPortalToken(token) ? await checkPortalSession(prisma, token) : ({ ok: false, reason: "unknown" } as const);
     if (!result.ok) {
-      if (result.reason === "unknown") return refuse(request, reply, "Invalid or expired session");
+      // An unknown token counts toward the IP backstop like any junk token,
+      // and says the session is over, so the site signs out instead of retrying.
+      if (result.reason === "unknown") return refuse(request, reply, "Your session has ended. Please sign in again.", true, { code: PORTAL_SESSION_ENDED, reason: "unknown" });
       if (result.userId && result.reason !== "revoked") {
         await recordActivity(prisma, request, { actor: result.userId, action: "portal.session.ended", target: result.userId, reason: result.reason });
       }

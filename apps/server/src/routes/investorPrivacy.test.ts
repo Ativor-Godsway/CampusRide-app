@@ -38,7 +38,9 @@ beforeAll(async () => {
   const rider = await prisma.user.create({ data: { ...RIDER, role: "RIDER" } });
   const driver = await prisma.user.create({ data: { ...DRIVER, role: "DRIVER", driver: { create: { plate: PLATE, carMake: "Toyota", carModel: "Vitz", carColor: "Blue", isApproved: true, photoUrl: "https://res.cloudinary.com/x/secret-face.jpg" } } } });
   userIds.push(rider.id, driver.id);
-  const now = Date.now();
+  // Every ride inside today (Ghana = UTC), even just after midnight: the feed shows one day.
+  const startOfToday = Date.parse(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`);
+  const now = Math.max(Date.now(), startOfToday + 40 * 60_000);
   const base = { riderId: rider.id, pickupZoneId: pickup.id, dropoffZoneId: dropoff.id, pickupLat: PIN.lat, pickupLng: PIN.lng, dropoffLat: PIN.lat + 0.01, dropoffLng: PIN.lng, pickupLabel: "Night Market", dropoffLabel: "Main Library", pickupNote: "blue gate near room 14B" };
   const seat = (status: "DROPPED_OFF" | "WAITING" | "PICKED_UP" | "CANCELLED") => ({
     create: [{ riderId: rider.id, pickupZoneId: pickup.id, dropoffZoneId: dropoff.id, status, lockedFare: 700, fareCharged: status === "DROPPED_OFF" ? 700 : null, pickupLat: PIN.lat, pickupLng: PIN.lng, pickupNote: "blue gate near room 14B", pickedUpAt: status === "DROPPED_OFF" || status === "PICKED_UP" ? new Date(now - 20 * 60_000) : null, droppedOffAt: status === "DROPPED_OFF" ? new Date(now - 10 * 60_000) : null }],
@@ -98,6 +100,7 @@ describe("investor answers carry no personal data", () => {
     `/investor/kpis?from=${from}&to=${to}`,
     `/investor/supply-demand?from=${from}&to=${to}`,
     `/investor/cancellations?from=${from}&to=${to}`,
+    `/investor/refused-bookings?from=${from}&to=${to}`,
     "/finance/summary",
     "/finance/entries",
   ];

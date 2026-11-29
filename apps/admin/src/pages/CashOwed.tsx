@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Collapsible } from "../components/Collapsible";
-import { ApiError, type CommissionReconciliation, getCash, getPayments, recordPayment, reversePayment, waiveAllBalances, type CashDriverRow, type CashMethod, type CashPayment } from "../api";
+import { type CommissionReconciliation, getCash, getPayments, recordPayment, reversePayment, waiveAllBalances, type CashDriverRow, type CashMethod, type CashPayment, friendlyError } from "../api";
 import { useToken } from "../auth";
 import { Chip } from "../components/Chip";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -108,7 +108,7 @@ export function RecordPayment({ driver, onDone, onCancel }: { driver: Pick<CashD
               await recordPayment(token, { driverId: driver.userId, amountPesewas: pesewas, method, note: note.trim() || null, paidAt: new Date(`${date}:00Z`).toISOString() });
               onDone();
             } catch (err) {
-              setError(err instanceof ApiError ? err.message : "The payment wasn't saved");
+              setError(friendlyError(err, "The payment didn't save. Please try again."));
             } finally {
               setBusy(false);
             }
@@ -483,7 +483,7 @@ export function CashOwedPage({ embedded = false }: { embedded?: boolean } = {}) 
               setReversing(null);
               changed();
             } catch (err) {
-              setError(err instanceof ApiError ? err.message : "The reversal wasn't saved");
+              setError(friendlyError(err, "The reversal didn't save. Please try again."));
             } finally {
               setBusy(false);
             }
@@ -514,7 +514,7 @@ export function CashOwedPage({ embedded = false }: { embedded?: boolean } = {}) 
               setWaivingAll(false);
               changed();
             } catch (err) {
-              setError(err instanceof ApiError ? err.message : "The waivers weren't saved");
+              setError(friendlyError(err, "The waivers didn't save. Please try again."));
             } finally {
               setBusy(false);
             }

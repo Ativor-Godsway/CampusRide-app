@@ -10,14 +10,13 @@ import {
   type ServiceOverrideMode,
 } from "@rida/shared";
 import {
-  ApiError,
   failureText,
   getServiceHours,
   saveServiceHours,
   setServiceOverride,
   type ServiceHoursSettings,
 } from "../api";
-import { useAuth, useToken } from "../auth";
+import { useToken } from "../auth";
 import { dayAndTime } from "../lib/time";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 
@@ -65,7 +64,6 @@ function toRows(weekly: (DayHours | null)[]): DayRow[] {
  */
 export function ServiceHoursCard() {
   const token = useToken();
-  const { signOut } = useAuth();
   const [loaded, setLoaded] = useState<ServiceHoursSettings | null>(null);
   const [rows, setRows] = useState<DayRow[]>([]);
   const [message, setMessage] = useState("");
@@ -83,10 +81,6 @@ export function ServiceHoursCard() {
     try {
       await action();
     } catch (err) {
-      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-        signOut();
-        return;
-      }
       setError(failureText(section, err));
     } finally {
       setBusy(false);
