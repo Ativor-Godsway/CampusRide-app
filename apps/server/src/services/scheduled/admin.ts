@@ -1,6 +1,8 @@
 import type { PrismaClient } from "@prisma/client";
+import { firstName, scheduleDayStart } from "@rida/shared";
 import { accraDay, startOfAccraDay } from "../admin/period";
-import { seatsOf } from "./core";
+import { getZoneMap } from "../zones/zoneCache";
+import { estimatedPickupAt, seatsOf, stopOrder } from "./core";
 
 const DAY_MS = 24 * 60 * 60_000;
 
@@ -90,4 +92,81 @@ export async function scheduledDayForAdmin(prisma: PrismaClient, day: string | n
   });
 
   return { day: key, totals, slots: [...slots].map(([arriveBy, list]) => ({ arriveBy, cars: list })), recent };
+}
+
+export interface TomorrowScheduledRow {
+  carId: string;
+  /** The estimated pickup (the driver's leave-by once one accepted). */
+  pickupAround: string;
+  arriveBy: string;
+  pickupZone: string;
+  dropoffZone: string;
+  seats: number;
+  bookings: number;
+  /** A driver already took it (only once it's that day, so rarely before midnight). */
+  accepted: boolean;
+}
+
+/**
+ * Overview → "Tomorrow's scheduled rides" (2026-11-29), for planning how many
+ * drivers to put on: tomorrow's (Accra) bookings still on, their seats, the
+ * cars they make (a car is one driver's trip) and the cars in pickup order
+ * with their zones. Zone names only, never a pin. Rider first names only
+ * when `riderNames` (the admin; never the investor route).
+ */
+export async function scheduledTomorrow(
+  prisma: PrismaClient,
+  opts: { riderNames: boolean; limit?: number },
+  now: Date = new Date(),
+): Promise<{
+  day: string;
+  bookings: number;
+  seats: number;
+  cars: number;
+  rows: Array<TomorrowScheduledRow & { riderFirstNames?: string[] }>;
+  more: number;
+}> {
+  const from = new Date(scheduleDayStart(now.getTime()) + DAY_MS);
+  const to = new Date(from.getTime() + DAY_MS);
+  const [cars, zones] = await Promise.all([
+    prisma.scheduledCar.findMany({
+      where: { arriveBy: { gte: from, lt: to }, status: { in: ["OPEN", "ACCEPTED"] } },
+      include: { bookings: { where: { status: "BOOKED" }, orderBy: { createdAt: "asc" }, include: opts.riderNames ? { rider: { select: { name: true } } } : undefined } },
+    }),
+    getZoneMap(prisma),
+  ]);
+  const withRiders = cars.filter((c) => c.bookings.length > 0);
+  const zoneOf = (ids: string[]) => {
+    const names = [...new Set(ids.map((id) => zones.get(id)?.name ?? "Unknown zone"))];
+    return names.length > 1 ? `${names[0]} +${names.length - 1}` : (names[0] ?? "Unknown zone");
+  };
+  const rows = await Promise.all(
+    withRiders.map(async (c) => {
+      const ordered = stopOrder(c.bookings);
+      const row: TomorrowScheduledRow & { riderFirstNames?: string[] } = {
+        carId: c.id,
+        pickupAround: (await estimatedPickupAt(prisma, c, c.bookings)).toISOString(),
+        arriveBy: c.arriveBy.toISOString(),
+        pickupZone: zoneOf(ordered.pickups.map((b) => b.pickupZoneId)),
+        dropoffZone: zoneOf(ordered.dropoffs.map((b) => b.dropoffZoneId)),
+        seats: seatsOf(c.bookings),
+        bookings: c.bookings.length,
+        accepted: c.status === "ACCEPTED",
+      };
+      if (opts.riderNames) {
+        row.riderFirstNames = ordered.pickups.map((b) => firstName((b as typeof b & { rider?: { name: string } }).rider?.name) || "Rider");
+      }
+      return row;
+    }),
+  );
+  rows.sort((a, b) => a.pickupAround.localeCompare(b.pickupAround) || a.pickupZone.localeCompare(b.pickupZone));
+  const limit = opts.limit ?? 12;
+  return {
+    day: accraDay(from),
+    bookings: withRiders.reduce((n, c) => n + c.bookings.length, 0),
+    seats: withRiders.reduce((n, c) => n + seatsOf(c.bookings), 0),
+    cars: withRiders.length,
+    rows: rows.slice(0, limit),
+    more: Math.max(0, rows.length - limit),
+  };
 }

@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PrismaClient } from "@prisma/client";
 import { useRequestValidation } from "../http/validation";
 import { staffOnly } from "../middleware/staff";
-import { object, oneOf, text } from "../http/schemas";
+import { noInput, object, oneOf, text } from "../http/schemas";
 import { cached } from "../services/admin/cache";
 import { LAUNCH_DAY, loadKpis } from "../services/admin/kpis";
 import { accraDay, periodKey, startOfAccraDay } from "../services/admin/period";
@@ -11,6 +11,7 @@ import { FEED_STATUSES, requestsFeed, type FeedStatus } from "../services/invest
 import { periodOr400 } from "./adminDashboard";
 import { cancellationsBody, supplyDemandBody } from "./adminInsights";
 import { refusedBookingsBody } from "./adminDispatch";
+import { scheduledTomorrow } from "../services/scheduled/admin";
 
 /**
  * The investor portal's data (admins can open it too):
@@ -20,6 +21,7 @@ import { refusedBookingsBody } from "./adminDispatch";
  *   GET /investor/supply-demand   Supply & demand, exactly the admin's numbers
  *   GET /investor/cancellations   Cancellations: the counts and reasons, without the list of rides
  *   GET /investor/refused-bookings   Refused bookings (on Supply & demand): counts only, anonymous
+ *   GET /investor/scheduled-tomorrow  Overview's tomorrow's scheduled rides: counts, times and zones, no names
  *
  * NOTHING personal is ever sent from here: no rider or driver names, phone
  * numbers, plates, photos, exact GPS points, notes, chats or account ids.
@@ -32,7 +34,7 @@ import { refusedBookingsBody } from "./adminDispatch";
 const ROLES = ["ADMIN", "INVESTOR"] as const;
 
 /** JSON keys that never appear in an investor answer. */
-export const PERSONAL_KEYS = /"(phone|maskedPhone|phoneNumber|plate|photoUrl|latitude|longitude|lat|lng|pickupLat|pickupLng|dropoffLat|dropoffLng|riderId|driverId|userId|driverUserId|riderName|driverName|passenger|passengers|note|riderCancelNote|pickupNote|comment|email|emergencyContactName|emergencyContactPhone|chat|messages)"\s*:/;
+export const PERSONAL_KEYS = /"(phone|maskedPhone|phoneNumber|plate|photoUrl|latitude|longitude|lat|lng|pickupLat|pickupLng|dropoffLat|dropoffLng|riderId|driverId|userId|driverUserId|riderName|riderFirstNames|driverName|passenger|passengers|note|riderCancelNote|pickupNote|comment|email|emergencyContactName|emergencyContactPhone|chat|messages)"\s*:/;
 
 /** onSend for every investor route: an answer with a personal field is never sent. */
 export async function privacyGuard(request: FastifyRequest, reply: FastifyReply, payload: unknown): Promise<unknown> {
@@ -49,6 +51,7 @@ const period = { from: text(40), to: text(40) };
 const SCHEMAS = {
   requests: { querystring: object({ day: text(10), status: oneOf(FEED_STATUSES) }) },
   period: { querystring: object(period, ["from", "to"]) },
+  none: noInput,
 };
 
 export function registerInvestorRoutes(app: FastifyInstance, prisma: PrismaClient): void {
@@ -85,6 +88,10 @@ export function registerInvestorRoutes(app: FastifyInstance, prisma: PrismaClien
     const p = periodOr400(request.query, reply);
     if (!p) return;
     return reply.send(await refusedBookingsBody(prisma, p));
+  });
+
+  app.get("/investor/scheduled-tomorrow", { ...gate, schema: SCHEMAS.none }, async (_request, reply) => {
+    return reply.header("cache-control", "no-store").send(await scheduledTomorrow(prisma, { riderNames: false }));
   });
 
   app.get("/investor/cancellations", { ...gate, schema: SCHEMAS.period }, async (request, reply) => {

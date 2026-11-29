@@ -100,7 +100,14 @@ export const driverScheduleQueryKey = ["schedule", "driver"] as const;
 
 export async function getDriverSchedule(): Promise<DriverScheduleResponse> {
   const res = await api.get<DriverScheduleResponse>(SCHEDULE_PATHS.driver);
-  return { online: res.data.online === true, mine: res.data.mine ?? [], open: res.data.open ?? [], serverTime: res.data.serverTime };
+  return {
+    online: res.data.online === true,
+    mine: res.data.mine ?? [],
+    open: res.data.open ?? [],
+    // Tomorrow's cars, for planning (older servers send none).
+    tomorrow: res.data.tomorrow ?? [],
+    serverTime: res.data.serverTime,
+  };
 }
 
 export async function acceptScheduledCar(carId: string, source: ScheduleAcceptedVia): Promise<DriverScheduleResponse> {

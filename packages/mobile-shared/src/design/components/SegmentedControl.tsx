@@ -5,7 +5,7 @@ import { Text } from "./Text";
 
 export interface SegmentedControlProps<T extends string> {
   /** Two or three short choices: "Today" / "This week". */
-  options: readonly { value: T; label: string }[];
+  options: readonly { value: T; label: string; /** Greyed out and can't be picked (say why next to it). */ disabled?: boolean }[];
   value: T;
   onChange: (value: T) => void;
   /** For VoiceOver / TalkBack: what the choice is about. */
@@ -26,20 +26,22 @@ export function SegmentedControl<T extends string>({
     <View style={styles.track} accessibilityRole="tablist" accessibilityLabel={accessibilityLabel}>
       {options.map((option) => {
         const selected = option.value === value;
+        const disabled = option.disabled === true;
         return (
           <Pressable
             key={option.value}
+            disabled={disabled}
             onPress={() => {
-              if (selected) return;
+              if (selected || disabled) return;
               haptics.selection();
               onChange(option.value);
             }}
             accessibilityRole="tab"
-            accessibilityState={{ selected }}
+            accessibilityState={{ selected, disabled }}
             accessibilityLabel={option.label}
             style={[styles.segment, selected && styles.selected]}
           >
-            <Text variant="subhead" style={[styles.label, selected && styles.labelSelected]}>
+            <Text variant="subhead" style={[styles.label, selected && styles.labelSelected, disabled && styles.labelDisabled]}>
               {option.label}
             </Text>
           </Pressable>
@@ -67,4 +69,5 @@ const styles = StyleSheet.create({
   selected: { backgroundColor: colors.surface, ...shadows.float },
   label: { color: colors.ink2, fontWeight: "600" },
   labelSelected: { color: colors.ink, fontWeight: "700" },
+  labelDisabled: { color: colors.ink3 },
 });

@@ -32,11 +32,14 @@ export function ScheduledCarCard({
   car,
   source,
   onDone,
+  planning = false,
 }: {
   car: DriverScheduledCarView;
   /** Where an Accept here comes from (Ride.acceptedVia). */
   source: ScheduleAcceptedVia;
   onDone?: (accepted: boolean) => void;
+  /** Tomorrow's car: shown for planning, no Accept until its day. */
+  planning?: boolean;
 }) {
   const actions = useScheduleActions();
   const [busy, setBusy] = useState(false);
@@ -161,11 +164,11 @@ export function ScheduledCarCard({
         ) : null}
 
         {car.note ? (
-          <Text variant="caption" color="warning">
+          <Text variant="caption" color={planning ? "secondary" : "warning"}>
             {car.note}
           </Text>
         ) : null}
-        {car.mine ? (
+        {planning ? null : car.mine ? (
           <Button label="Give back" variant="text" size="md" loading={busy} onPress={giveBack} />
         ) : (
           <Button label={`Accept · ${formatCedis(car.farePesewas)}`} size="md" disabled={!car.canAccept} loading={busy} onPress={() => void accept()} />

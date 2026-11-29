@@ -71,12 +71,13 @@ afterAll(async () => {
   await app.close();
 });
 
-/** The latest bookable slot the server offers (far from every cutoff). */
+/** Today's latest bookable slot (far from every cutoff; tomorrow's cars wait for their day: services/scheduled/tomorrow.test.ts). */
 async function laterSlot(auth: Record<string, string>, seats = 1): Promise<{ options: ScheduleOptions; arriveBy: string }> {
   const res = await app.inject({ method: "POST", url: "/rides/scheduled/options", headers: auth, payload: { ...ends, seats } });
   expect(res.statusCode).toBe(200);
   const options = res.json() as ScheduleOptions;
-  const slots = options.days.flatMap((d) => d.slots).filter((s) => s.bookable);
+  expect(options.days.map((d) => d.day)).toEqual(["today", "tomorrow"]);
+  const slots = options.days.find((d) => d.day === "today")!.slots.filter((s) => s.bookable);
   expect(slots.length).toBeGreaterThan(0);
   return { options, arriveBy: slots[slots.length - 1]!.arriveBy };
 }

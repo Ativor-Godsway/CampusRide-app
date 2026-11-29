@@ -5,12 +5,16 @@ import {
   freeCancelUntil,
   pickupWindowFor,
   scheduleBlockedText,
+  pickupLeadMinutes,
+  scheduleDayClosedText,
+  scheduleDayStart,
   scheduleOverlapText,
   scheduleOverlaps,
   scheduleSlots,
   scheduledOfferLabel,
   splitFare,
   SCHEDULE_DAYS,
+  SCHEDULE_TOMORROW_NOTE,
   type DriverScheduledCarView,
   type GroupableBooking,
   type ScheduleOptions,
@@ -19,7 +23,7 @@ import {
 } from "@rida/shared";
 import { readServiceHours } from "../service/serviceHours";
 import { getZoneMap } from "../zones/zoneCache";
-import { bookedOf, groupable, lockedTotal, seatsOf, stopOrder, zoneNeighbours, type CarWithBookings } from "./core";
+import { bookedOf, estimatedPickupAt, groupable, lockedTotal, seatsOf, stopOrder, tripMinutesFor, zoneNeighbours, type CarWithBookings } from "./core";
 import { scheduleSettings } from "./settings";
 
 const DAY_MS = 24 * 60 * 60_000;
@@ -85,9 +89,14 @@ export async function driverCarView(
   };
 }
 
-/** The driver's Schedule tab (and the board's scheduled cars): their own cars, then open offered ones by time. */
+/**
+ * The driver's Schedule tab (and the board's scheduled cars): their own
+ * cars, then open offered ones by time; and tomorrow's booked cars, for
+ * planning only (not offered until their day: @rida/shared offersOpenFrom).
+ */
 export async function driverSchedule(prisma: PrismaClient, driverUserId: string, now: Date = new Date()) {
-  const [driver, held, open] = await Promise.all([
+  const tomorrowStart = new Date(scheduleDayStart(now.getTime()) + DAY_MS);
+  const [driver, held, open, planning] = await Promise.all([
     prisma.driver.findUnique({ where: { userId: driverUserId }, select: { isOnline: true, isApproved: true, user: { select: { isReviewDemo: true } } } }),
     prisma.scheduledCar.findMany({
       where: { driverId: driverUserId, status: "ACCEPTED" },
@@ -99,16 +108,25 @@ export async function driverSchedule(prisma: PrismaClient, driverUserId: string,
       include: { bookings: { where: { status: "BOOKED" }, orderBy: { createdAt: "asc" } } },
       orderBy: { arriveBy: "asc" },
     }),
+    prisma.scheduledCar.findMany({
+      where: { status: "OPEN", offeredAt: null, arriveBy: { gte: tomorrowStart, lt: new Date(tomorrowStart.getTime() + DAY_MS) }, bookings: { some: { status: "BOOKED" } } },
+      include: { bookings: { where: { status: "BOOKED" }, orderBy: { createdAt: "asc" } } },
+      orderBy: { arriveBy: "asc" },
+    }),
   ]);
   const online = Boolean(driver?.isApproved && driver.isOnline);
   // Review demo drivers never see real riders' cars.
   const openCars = driver?.user.isReviewDemo ? [] : open;
+  const planningCars = driver?.user.isReviewDemo ? [] : planning;
   const heldTimes = held.map((c) => c.arriveBy.getTime());
   const ctx = { viewerId: driverUserId, held: heldTimes, online, now };
   return {
     online,
     mine: await Promise.all(held.map((c) => driverCarView(prisma, c, ctx))),
     open: await Promise.all(openCars.map((c) => driverCarView(prisma, c, ctx))),
+    tomorrow: await Promise.all(
+      planningCars.map(async (c) => ({ ...(await driverCarView(prisma, c, ctx)), canAccept: false, note: SCHEDULE_TOMORROW_NOTE })),
+    ),
     serverTime: now.toISOString(),
   };
 }
@@ -137,6 +155,11 @@ export async function riderBookingView(
     : null;
   const zones = await getZoneMap(prisma);
   const window = car.leaveBy ? pickupWindowFor(car.leaveBy.getTime(), inCar.length, s) : null;
+  const booked = car.bookings.filter((b) => b.status === "BOOKED");
+  const pickupAround =
+    booking.status === "BOOKED" && (car.status === "OPEN" || car.status === "ACCEPTED")
+      ? await estimatedPickupAt(prisma, car, booked.length > 0 ? booked : [booking])
+      : (car.leaveBy ?? null);
   return {
     id: booking.id,
     carId: car.id,
@@ -161,6 +184,7 @@ export async function riderBookingView(
       : null,
     pickupWindow: window ? { start: new Date(window.start).toISOString(), end: new Date(window.end).toISOString() } : null,
     freeCancelUntil: new Date(freeCancelUntil(booking.arriveBy.getTime(), s)).toISOString(),
+    pickupAround: pickupAround?.toISOString() ?? null,
     coming: booking.comingAt !== null,
     rideId: booking.rideId,
     serverTime: now.toISOString(),
@@ -195,7 +219,8 @@ export async function riderUpcomingBooking(prisma: PrismaClient, riderId: string
 }
 
 /**
- * The schedule screen for a trip: today's and tomorrow's slots, each with
+ * The schedule screen for a trip: today's and tomorrow's slots (Accra days,
+ * each day by its own service hours), each with
  * the seats already going the rider's way in cars with room for their party
  * ("9:00 · 2 going") and a car with a driver they can join ("Join Kofi's car").
  */
@@ -212,7 +237,19 @@ export async function scheduleOptionsFor(
   ]);
   const blocked = user?.scheduleBlockedUntil && user.scheduleBlockedUntil > now ? user.scheduleBlockedUntil : null;
   const slots = scheduleSlots(service, s, now.getTime());
-  const dayStart = Math.floor(now.getTime() / DAY_MS) * DAY_MS;
+  const dayStart = scheduleDayStart(now.getTime());
+  const c = input.candidate;
+  const trip = await tripMinutesFor(prisma, [
+    {
+      pickupZoneId: c.pickup.zoneId,
+      pickupLat: c.pickup.latitude ?? null,
+      pickupLng: c.pickup.longitude ?? null,
+      dropoffZoneId: c.dropoff.zoneId,
+      dropoffLat: c.dropoff.latitude ?? null,
+      dropoffLng: c.dropoff.longitude ?? null,
+      seats: c.seats,
+    },
+  ]);
   const cars = await prisma.scheduledCar.findMany({
     where: { status: { in: ["OPEN", "ACCEPTED"] }, arriveBy: { gte: now, lt: new Date(dayStart + 2 * DAY_MS) } },
     include: { bookings: { where: { status: "BOOKED" } }, driver: { select: { name: true } } },
@@ -227,8 +264,10 @@ export async function scheduleOptionsFor(
     enabled: s.enabled,
     blockedUntil: blocked?.toISOString() ?? null,
     blockedText: blocked ? scheduleBlockedText(blocked.getTime(), s) : null,
-    days: SCHEDULE_DAYS.map((day) => ({
+    days: SCHEDULE_DAYS.map((day, i) => ({
       day,
+      // No times at all that day (tomorrow isn't an operating day, or CampusRide is closed then).
+      closedText: slots[day].length === 0 ? scheduleDayClosedText(day, dayStart + i * DAY_MS) : null,
       slots: slots[day].map((slot) => {
         const fitting = (byTime.get(slot.arriveBy) ?? []).filter((c) => bookingFitsCar(input.candidate, c.bookings.map(groupable), neighbours, s));
         // After the cutoff only a car with a driver that hasn't left yet can be joined.
@@ -247,7 +286,15 @@ export async function scheduleOptionsFor(
     })),
     sharedBySeats: input.sharedBySeats,
     farTrip: input.farTrip,
-    settings: { slotMinutes: s.slotMinutes, bookingCutoffMinutes: s.bookingCutoffMinutes, freeCancelMinutes: s.freeCancelMinutes, carSeats: s.carSeats },
+    settings: {
+      slotMinutes: s.slotMinutes,
+      bookingCutoffMinutes: s.bookingCutoffMinutes,
+      freeCancelMinutes: s.freeCancelMinutes,
+      carSeats: s.carSeats,
+      strikesToBlock: s.strikesToBlock,
+      blockDays: s.blockDays,
+    },
+    pickupLeadMinutes: pickupLeadMinutes(trip, s),
     serverTime: now.toISOString(),
   };
 }

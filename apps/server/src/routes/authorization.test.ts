@@ -218,6 +218,7 @@ const ROUTE_ACCESS: Record<string, Access> = {
   "PUT /admin/dispatch-settings": "admin",
   "GET /admin/wait-fee-settings": "admin",
   "GET /admin/scheduled": "admin",
+  "GET /admin/scheduled/tomorrow": "admin",
   "GET /admin/schedule-settings": "admin",
   "PUT /admin/schedule-settings": "admin",
   "POST /rides/scheduled/options": "self",
@@ -250,6 +251,7 @@ const ROUTE_ACCESS: Record<string, Access> = {
   "GET /investor/supply-demand": "staff",
   "GET /investor/cancellations": "staff",
   "GET /investor/refused-bookings": "staff",
+  "GET /investor/scheduled-tomorrow": "staff",
   "POST /activity/page-view": "staff",
   "GET /admin/portal-users": "admin",
   "POST /admin/portal-users": "admin",
@@ -279,6 +281,7 @@ const STAFF_ROLES: Record<string, ReadonlyArray<"ADMIN" | "FINANCE" | "INVESTOR"
   "GET /investor/supply-demand": ["ADMIN", "INVESTOR"],
   "GET /investor/cancellations": ["ADMIN", "INVESTOR"],
   "GET /investor/refused-bookings": ["ADMIN", "INVESTOR"],
+  "GET /investor/scheduled-tomorrow": ["ADMIN", "INVESTOR"],
   "POST /activity/page-view": ["ADMIN", "FINANCE", "INVESTOR"],
 };
 

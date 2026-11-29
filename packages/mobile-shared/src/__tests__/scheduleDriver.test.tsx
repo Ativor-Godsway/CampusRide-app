@@ -1,9 +1,17 @@
+import { useState, type ReactNode } from "react";
 import { Linking } from "react-native";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { renderRouter, waitFor } from "expo-router/testing-library";
+import { Stack } from "expo-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { DriverScheduledCarView } from "@rida/shared";
-// The driver app's real card, and the rider app's Home entry card.
+import { GestureHandlerRootView } from "react-native-gesture-handler";
+import type { DriverScheduleResponse, DriverScheduledCarView } from "@rida/shared";
+import { AuthProvider, useAuth } from "../auth/AuthContext";
+import { installFakeServer } from "./fakeServer";
+import { freshLaunch, storeRefreshToken } from "./routes";
+// The driver app's real card and Schedule tab, and the rider app's Home entry card.
 import { ScheduledCarCard, routeSummary } from "../../../../apps/driver/components/schedule/ScheduledCarCard";
+import DriverScheduleScreen from "../../../../apps/driver/app/(tabs)/schedule";
 import { ScheduleAheadCard } from "../../../../apps/rider/components/schedule/ScheduleAheadCard";
 
 /**
@@ -82,6 +90,79 @@ describe("the driver's scheduled card", () => {
     expect(screen.getByText("Pentagon +1 → Balme Library +1")).toBeOnTheScreen();
     expect(screen.queryByText(/Leave by/)).toBeNull();
     expect(routeSummary(null)).toBeNull();
+  });
+});
+
+describe("the driver's Schedule tab", () => {
+  jest.setTimeout(30_000);
+
+  function Root({ children }: { children?: ReactNode }) {
+    const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+    return (
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <QueryClientProvider client={client}>
+          <AuthProvider>{children ?? <Stack screenOptions={{ headerShown: false }} />}</AuthProvider>
+        </QueryClientProvider>
+      </GestureHandlerRootView>
+    );
+  }
+
+  async function openTab(answer: DriverScheduleResponse) {
+    await freshLaunch();
+    const server = installFakeServer("DRIVER");
+    server.routes["GET /driver/scheduled"] = () => answer;
+    await storeRefreshToken(server.issue().refreshToken);
+    const SignedIn = () => (useAuth().user ? <DriverScheduleScreen /> : null);
+    await renderRouter({ _layout: () => <Root />, "(tabs)/schedule": SignedIn }, { initialUrl: "/schedule" });
+    for (let i = 0; i < 5; i++) await act(async () => void jest.advanceTimersByTime(500));
+    jest.useRealTimers();
+    await waitFor(() => expect(server.calls).toContain("GET /driver/scheduled"), { timeout: 8000 });
+  }
+
+  // Server time: 6 Jan 2031, 18:00 (Accra). Today's open car at 7 PM; tomorrow's two at 8 and 9:30 AM.
+  const serverTime = new Date(Date.UTC(2031, 0, 6, 18)).toISOString();
+  const tomorrowAt = (h: number, m = 0) => new Date(Date.UTC(2031, 0, 7, h, m)).toISOString();
+  const open = (carId: string, arriveBy: string, extra: Partial<DriverScheduledCarView> = {}): DriverScheduledCarView => ({
+    ...CAR,
+    carId,
+    arriveBy,
+    status: "OPEN",
+    mine: false,
+    canAccept: true,
+    riders: [],
+    leaveBy: null,
+    label: "",
+    ...extra,
+  });
+
+  it("Today and Tomorrow sections: tomorrow's cars for planning, no Accept until their day", async () => {
+    await openTab({
+      online: true,
+      mine: [],
+      open: [open("today-1", at(19))],
+      tomorrow: [
+        open("tom-2", tomorrowAt(9, 30), { canAccept: false, note: "For planning. Opens to drivers tomorrow.", seats: 2, farePesewas: 1400 }),
+        open("tom-1", tomorrowAt(8), { canAccept: false, note: "For planning. Opens to drivers tomorrow.", seats: 3, farePesewas: 2100 }),
+      ],
+      serverTime,
+    });
+    expect(await screen.findByText("Tomorrow", {}, { timeout: 8000 })).toBeOnTheScreen();
+    expect(screen.getByText("Today")).toBeOnTheScreen();
+    // Today's open car can be accepted; tomorrow's can't (yet).
+    expect(screen.getAllByText(/^Accept · /)).toHaveLength(1);
+    expect(screen.getAllByText("For planning. Opens to drivers tomorrow.")).toHaveLength(2);
+    expect(screen.getByText("8:00 AM")).toBeOnTheScreen();
+    expect(screen.getByText("9:30 AM")).toBeOnTheScreen();
+    expect(screen.getByText("Booked so far, to help you plan. They open to drivers tomorrow, the same way as today's.")).toBeOnTheScreen();
+    // In time order: 8:00 before 9:30.
+    const times = screen.getAllByText(/^(8:00|9:30) AM$/).map((n) => n.props.children);
+    expect(times).toEqual(["8:00 AM", "9:30 AM"]);
+  });
+
+  it("nothing booked for tomorrow (or an older server)", async () => {
+    await openTab({ online: true, mine: [], open: [], serverTime });
+    expect(await screen.findByText("Nothing booked for tomorrow yet.", {}, { timeout: 8000 })).toBeOnTheScreen();
+    expect(screen.getByText("No open scheduled cars")).toBeOnTheScreen();
   });
 });
 

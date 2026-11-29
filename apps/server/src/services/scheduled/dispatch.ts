@@ -7,6 +7,8 @@ import {
   firstName,
   leaveByLabel,
   openCarAction,
+  pickupReminderStep,
+  pickupReminderText,
   pickupWindowFor,
   pickupWindowLabel,
   riderReminderAt,
@@ -29,6 +31,7 @@ import {
   ScheduleError,
   UPCOMING_CAR_STATUSES,
   bookedOf,
+  estimatedPickupAt,
   leaveByForCar,
   stopOrder,
   lockedTotal,
@@ -96,8 +99,47 @@ export async function evaluateOpenCar(prisma: PrismaClient, car: CarWithBookings
   }
   const next = openCarAction({ seats: seatsOf(booked), offered: car.offeredAt !== null }, car.arriveBy.getTime(), now.getTime(), scheduleSettings());
   if (next.action === "CANCEL") await cancelEmptyCar(prisma, car, now);
-  else if (next.action === "OFFER") await offerCar(prisma, car, now);
   else if (next.action === "TO_LIVE") await carToLive(prisma, car, next.reason, now);
+  else {
+    if (next.action === "OFFER") await offerCar(prisma, car, now);
+    // Still waiting for a driver: the heads-up goes on the estimated pickup.
+    await sendPickupReminders(prisma, car, booked, await estimatedPickupAt(prisma, car, booked), now);
+  }
+}
+
+/**
+ * The rider's heads-up, SCHEDULE_PICKUP_REMINDER_MINUTES before the
+ * estimated pickup: "Your CampusRide is coming at 8:38 AM. Be ready at your
+ * pickup 👍". Once per booking, ever: each is claimed in the database
+ * (pickupRemindedAt, set only while the booking is still BOOKED), so a
+ * restart, a deploy, two servers or a driver giving the car back never
+ * sends it again, and a cancelled booking never gets it. Not sent when the
+ * booking was made less than 30 minutes before pickup, or pickup has passed.
+ */
+export async function sendPickupReminders(
+  prisma: PrismaClient,
+  car: Pick<CarWithBookings, "id">,
+  booked: readonly ScheduledBooking[],
+  pickupAt: Date,
+  now: Date,
+): Promise<void> {
+  const text = pickupReminderText(pickupAt.getTime());
+  for (const b of booked) {
+    if (b.pickupRemindedAt || pickupReminderStep(pickupAt.getTime(), b.createdAt.getTime(), now.getTime()) !== "send") continue;
+    const { count } = await prisma.scheduledBooking.updateMany({
+      where: { id: b.id, status: "BOOKED", pickupRemindedAt: null },
+      data: { pickupRemindedAt: now },
+    });
+    if (count === 0) continue;
+    await logScheduleEvent(prisma, { carId: car.id, bookingId: b.id, kind: "PICKUP_REMINDER", detail: pickupAt.toISOString() });
+    schedulePush(prisma, {
+      userIds: [b.riderId],
+      kind: "SCHEDULE_REMINDER",
+      id: b.id,
+      ...text,
+      dedupeKey: `schedule-pickup-remind:${b.id}`,
+    });
+  }
 }
 
 /** Reloads a car and evaluates it now (after a booking, cancel or driver cancel). */
@@ -280,6 +322,8 @@ export async function evaluateAcceptedCar(prisma: PrismaClient, car: CarWithBook
       });
     }
   }
+
+  await sendPickupReminders(prisma, car, booked, leaveBy, now);
 
   const window = pickupWindowFor(leaveBy.getTime(), booked.length, s);
   if (now.getTime() >= riderReminderAt(window, s)) {

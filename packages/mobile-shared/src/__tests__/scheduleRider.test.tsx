@@ -10,8 +10,8 @@ import { AuthProvider, useAuth } from "../auth/AuthContext";
 import { installFakeServer, type FakeServer } from "./fakeServer";
 import { freshLaunch, storeRefreshToken } from "./routes";
 // The rider app's real screens.
-import ScheduleScreen, { tileWidth } from "../../../../apps/rider/app/ride/schedule";
-import ScheduleConfirmScreen from "../../../../apps/rider/app/ride/schedule-confirm";
+import ScheduleScreen, { dayChoice, tileWidth } from "../../../../apps/rider/app/ride/schedule";
+import ScheduleConfirmScreen, { confirmTimeWords } from "../../../../apps/rider/app/ride/schedule-confirm";
 import { UpcomingRideCard, cancelQuestion } from "../../../../apps/rider/components/schedule/UpcomingRideCard";
 import { ScheduleIntroSheet } from "../../../../apps/rider/components/schedule/ScheduleIntroSheet";
 
@@ -44,14 +44,19 @@ function tomorrow(h: number, m = 0): string {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1, h, m)).toISOString();
 }
 
-function options(slots: { today?: ScheduleSlotView[]; tomorrow?: ScheduleSlotView[] }): ScheduleOptions {
+/** A slot the day after tomorrow at h:m, so it's still to come when shown as "today". */
+function later(h: number, m = 0): string {
+  return new Date(Date.parse(tomorrow(h, m)) + 24 * 60 * 60_000).toISOString();
+}
+
+function options(slots: { today?: ScheduleSlotView[]; tomorrow?: ScheduleSlotView[]; tomorrowClosed?: string }): ScheduleOptions {
   return {
     enabled: true,
     blockedUntil: null,
     blockedText: null,
     days: [
       { day: "today", slots: slots.today ?? [] },
-      { day: "tomorrow", slots: slots.tomorrow ?? [] },
+      { day: "tomorrow", slots: slots.tomorrow ?? [], closedText: slots.tomorrowClosed ?? null },
     ],
     sharedBySeats: [700, 1400, 1800],
     farTrip: false,
@@ -96,7 +101,7 @@ async function openSchedule(answer: ScheduleOptions) {
   // Anything started on renderRouter's fake clock (sign-in, the first fetch) finishes, then the real clock.
   for (let i = 0; i < 5; i++) await act(async () => void jest.advanceTimersByTime(500));
   jest.useRealTimers();
-  await screen.findByText("When do you need to arrive?", {}, { timeout: 8000 });
+  await screen.findByText("When do you need to be there?", {}, { timeout: 8000 });
   await waitFor(() => expect(server.calls).toContain("POST /rides/scheduled/options"));
 }
 
@@ -110,10 +115,10 @@ describe("the Schedule screen", () => {
     slot(tomorrow(13, 10), { bookable: false }),
   ];
 
-  it("today only, no day toggle: the banner, join chips, 12-hour 'Arrive by' hours, wide tiles with who's going", async () => {
-    await openSchedule(options({ today: MORNING }));
+  it("the banner, join chips, 12-hour 'Arrive by' hours, wide tiles with who's going", async () => {
+    await openSchedule(options({ today: MORNING, tomorrow: [slot(later(8))] }));
     expect(await screen.findByText("Join cars going your way. They fill faster and get confirmed sooner.")).toBeOnTheScreen();
-    expect(screen.queryByText("Tomorrow")).toBeNull();
+    expect(screen.getByLabelText("Today").props.accessibilityState).toMatchObject({ selected: true });
     expect(screen.getByText("Arrive by")).toBeOnTheScreen();
     expect(screen.getByText("9 AM")).toBeOnTheScreen();
     expect(screen.getByText("1 PM")).toBeOnTheScreen();
@@ -147,6 +152,46 @@ describe("the Schedule screen", () => {
   });
 });
 
+describe("today or tomorrow", () => {
+  it("a Today / Tomorrow switch: tomorrow's own times, and the booking carries the time picked", async () => {
+    // Today has a time left; tomorrow has two.
+    await openSchedule({ ...options({ today: [slot(tomorrow(15, 0))], tomorrow: [slot(later(8, 0)), slot(later(8, 10), { going: 2 })] }), pickupLeadMinutes: 16 });
+    expect(await screen.findByText("Continue · arrive by 3:00 PM")).toBeOnTheScreen();
+    expect(screen.getByText("Pickup around 2:44 PM. We'll remind you 30 min before.")).toBeOnTheScreen();
+    await act(async () => void (await fireEvent.press(screen.getByLabelText("Tomorrow"))));
+    expect(await screen.findByText("8 AM")).toBeOnTheScreen();
+    expect(screen.queryByText("3 PM")).toBeNull();
+    // A car going your way is picked first.
+    expect(await screen.findByText("Continue · arrive by 8:10 AM tomorrow")).toBeOnTheScreen();
+    expect(screen.getByText("Pickup around 7:54 AM. We'll remind you 30 min before.")).toBeOnTheScreen();
+    await act(async () => void (await fireEvent.press(screen.getByTestId("slot-8:00 AM"))));
+    expect(await screen.findByText("Continue · arrive by 8:00 AM tomorrow")).toBeOnTheScreen();
+  });
+
+  it("no times left today: opens on Tomorrow", async () => {
+    await openSchedule(options({ today: [], tomorrow: [slot(later(9, 0))] }));
+    expect(await screen.findByText("Continue · arrive by 9:00 AM tomorrow")).toBeOnTheScreen();
+    expect(screen.getByLabelText("Tomorrow").props.accessibilityState).toMatchObject({ selected: true });
+  });
+
+  it("tomorrow isn't an operating day: Tomorrow is greyed out, with a friendly note", async () => {
+    await openSchedule(options({ today: MORNING_TODAY, tomorrowClosed: "We're not running tomorrow (Sunday), so there are no times to book." }));
+    expect(await screen.findByText("We're not running tomorrow (Sunday), so there are no times to book.")).toBeOnTheScreen();
+    expect(screen.getByLabelText("Tomorrow").props.accessibilityState).toMatchObject({ disabled: true, selected: false });
+    await act(async () => void (await fireEvent.press(screen.getByLabelText("Tomorrow"))));
+    expect(screen.getByLabelText("Today").props.accessibilityState).toMatchObject({ selected: true });
+  });
+
+  it("an older server (today only): no switch", () => {
+    const now = Date.now();
+    expect(dayChoice({ days: [{ day: "today", slots: [slot(tomorrow(9))] }] }, now)).toMatchObject({ show: false, first: "today" });
+    expect(dayChoice({ days: [{ day: "today", slots: [] }, { day: "tomorrow", slots: [] }] }, now)).toMatchObject({ show: true, tomorrowOpen: false, first: "today" });
+    expect(dayChoice({ days: [{ day: "today", slots: [] }, { day: "tomorrow", slots: [] }] }, now).tomorrowNote).toMatch(/^We're not running tomorrow/);
+  });
+});
+
+const MORNING_TODAY = [slot(tomorrow(9, 0)), slot(tomorrow(9, 10))];
+
 describe("tile layout", () => {
   it("two tiles a row, as wide as the row allows (no squeezed '9:00')", () => {
     expect(tileWidth(350)).toBe(169);
@@ -172,6 +217,9 @@ describe("confirm", () => {
       seats: "2",
       fare: "1400",
       freeCancel: "30",
+      pickupLead: "16",
+      strikes: "2",
+      blockDays: "7",
       carId: "car-k",
       driver: "Kofi",
     }).toString();
@@ -183,6 +231,9 @@ describe("confirm", () => {
     expect(screen.getByText("Akuafo Hall")).toBeOnTheScreen();
     expect(screen.getByText("Balme Library")).toBeOnTheScreen();
     expect(screen.getByText("Joining Kofi's car")).toBeOnTheScreen();
+    expect(screen.getByText("Pickup around 9:04 AM. We'll remind you 30 min before.")).toBeOnTheScreen();
+    expect(screen.getByText(/^Free to cancel until 8:50 AM/)).toBeOnTheScreen();
+    expect(screen.getByText("After that, cancelling or missing your pickup counts as a strike. 2 strikes pause scheduling for 7 days.")).toBeOnTheScreen();
     await act(async () => void (await fireEvent.press(screen.getByText("Reserve 2 seats · GH₵14"))));
     await waitFor(() => expect(booked).not.toBeNull());
     expect(booked).toMatchObject({ arriveBy, seats: 2, shownFarePesewas: 1400, carId: "car-k" });
@@ -208,6 +259,20 @@ const BOOKING: ScheduledBookingView = {
   rideId: null,
   serverTime: new Date().toISOString(),
 };
+
+describe("confirm words", () => {
+  it("pickup around, free to cancel until (today or tomorrow), and the rule; an older server: the old line", () => {
+    const arriveBy = Date.parse(tomorrow(9, 20));
+    const dayBefore = arriveBy - 15 * 60 * 60_000;
+    expect(confirmTimeWords(arriveBy, dayBefore, { pickupLead: "16", freeCancel: "30" })).toEqual({
+      pickup: "Pickup around 9:04 AM. We'll remind you 30 min before.",
+      cancel: "Free to cancel until 8:50 AM tomorrow",
+      rule: "After that, cancelling or missing your pickup counts as a strike. 2 strikes pause scheduling for 7 days.",
+    });
+    expect(confirmTimeWords(arriveBy, arriveBy - 60 * 60_000, {}).pickup).toBe("We remind you before pickup");
+    expect(confirmTimeWords(arriveBy, arriveBy - 60 * 60_000, {}).cancel).toBe("Free to cancel until 8:50 AM");
+  });
+});
 
 describe("the Home card", () => {
   it("seats filled, status, driver and car, pickup window, I'm coming and Cancel", async () => {
@@ -235,6 +300,16 @@ describe("the Home card", () => {
     expect(screen.getByText("Waiting for riders")).toBeOnTheScreen();
     expect(screen.getByText("1 of 4 seats filled")).toBeOnTheScreen();
     expect(screen.queryByText("I'm coming")).toBeNull();
+  });
+
+  it("no driver yet: about when pickup is, and until when cancelling is free", async () => {
+    await render(
+      <Root>
+        <UpcomingRideCard booking={{ ...BOOKING, state: "WAITING_FOR_RIDERS", driver: null, pickupWindow: null, pickupAround: tomorrow(8, 41) }} />
+      </Root>,
+    );
+    expect(screen.getByText("Pickup around 8:41 AM. We'll remind you 30 min before.")).toBeOnTheScreen();
+    expect(screen.getByText(/^Free to cancel until 8:30 AM/)).toBeOnTheScreen();
   });
 
   it("the cancel question says free, or a strike", () => {

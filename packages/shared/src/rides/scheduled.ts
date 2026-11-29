@@ -13,6 +13,11 @@
  *   with `offerLaterSeats` (2) at `offerLaterMinutes` (30) before; a 1-seat
  *   car becomes a live request at `soloLiveMinutes` (20) before. A car no
  *   driver accepted by `noDriverMinutes` (25) before becomes live requests.
+ *   A car for TOMORROW waits: drivers see it for planning, and the same
+ *   rules start on its own day (offersOpenFrom).
+ * - Riders get a heads-up SCHEDULE_PICKUP_REMINDER_MINUTES (30) before the
+ *   estimated pickup, once (pickupReminderStep), and the usual "be ready"
+ *   reminder `riderReminderMinutes` before the pickup window.
  * - Accepted: the car is the driver's. More bookings that fit join it (up to
  *   `carSeats`). The driver leaves at "leave by" (arrive-by minus the trip,
  *   the pickups and a buffer); there the car becomes a normal Shared trip.
@@ -187,9 +192,12 @@ export function scheduleDayStart(at: number): number {
   return Math.floor(at / DAY_MS) * DAY_MS;
 }
 
-/** Scheduling is for later TODAY (2026-11-27, after staging): "tomorrow" stays in the type for older payloads. */
-export const SCHEDULE_DAYS = ["today"] as const;
-export type ScheduleDay = "today" | "tomorrow";
+/**
+ * Riders schedule for today or tomorrow, never further ahead (2026-11-29;
+ * today only from 2026-11-27). Old rider builds read only the "today" day.
+ */
+export const SCHEDULE_DAYS = ["today", "tomorrow"] as const;
+export type ScheduleDay = (typeof SCHEDULE_DAYS)[number];
 
 /** "Today" or "Tomorrow" for a slot (null: neither). */
 export function scheduleDayOf(arriveBy: number, now: number): ScheduleDay | null {
@@ -262,9 +270,22 @@ export function slotsForDay(dayStart: number, service: ServiceSettings, s: Sched
   return out;
 }
 
-/** Today's slots (scheduling is for later today). */
-export function scheduleSlots(service: ServiceSettings, s: ScheduleSettings, now: number): { today: ScheduleSlot[] } {
-  return { today: slotsForDay(scheduleDayStart(now), service, s, now) };
+/** Today's and tomorrow's slots (Accra days; tomorrow by tomorrow's own hours, closures included). */
+export function scheduleSlots(service: ServiceSettings, s: ScheduleSettings, now: number): Record<ScheduleDay, ScheduleSlot[]> {
+  const today = scheduleDayStart(now);
+  return { today: slotsForDay(today, service, s, now), tomorrow: slotsForDay(today + DAY_MS, service, s, now) };
+}
+
+/** "Sunday": the Accra weekday of a day. */
+export function scheduleWeekday(at: number): string {
+  return WEEKDAY_NAMES[new Date(at).getUTCDay()]!;
+}
+
+/** Why a day has no times at all, in friendly words (the Tomorrow switch is off then). */
+export function scheduleDayClosedText(day: ScheduleDay, dayStart: number): string {
+  return day === "tomorrow"
+    ? `We're not running tomorrow (${scheduleWeekday(dayStart)}), so there are no times to book.`
+    : "No times left today.";
 }
 
 /** Why a booking can't be made for this arrive-by time, in words, or null. */
@@ -278,7 +299,7 @@ export function slotProblem(
 ): string | null {
   if (!s.enabled) return "Scheduling isn't available right now.";
   if (!Number.isFinite(arriveBy) || arriveBy % (s.slotMinutes * MINUTE_MS) !== 0) return "Choose one of the times shown.";
-  if (scheduleDayOf(arriveBy, now) !== "today") return "You can schedule a ride for later today.";
+  if (scheduleDayOf(arriveBy, now) === null) return "You can schedule a ride for today or tomorrow.";
   if (!servedAt(service, arriveBy)) return "CampusRide isn't open at that time.";
   if (opts.lateJoin) return now < arriveBy ? null : `${scheduleClock(arriveBy)} has passed. Choose a later time or ride now.`;
   if (now > bookingClosesAt(arriveBy, s)) {
@@ -498,25 +519,36 @@ function minutesBefore(at: number, now: number): number {
 }
 
 /**
+ * The earliest a car can be offered to drivers: the start of its own Accra
+ * day (a car for tomorrow is for planning until then), or `offerLaterMinutes`
+ * before it if that's earlier (a slot just after midnight).
+ */
+export function offersOpenFrom(arriveBy: number, s: Pick<ScheduleSettings, "offerLaterMinutes">): number {
+  return Math.min(scheduleDayStart(arriveBy), arriveBy - s.offerLaterMinutes * MINUTE_MS);
+}
+
+/**
  * What happens now to a car no driver has accepted:
  * - empty: cancelled;
  * - fewer than `offerLaterSeats` (1 seat): live request at `soloLiveMinutes`;
  * - no driver by `noDriverMinutes`: live requests;
- * - `offerNowSeats` or more: offered at once; `offerLaterSeats`: at `offerLaterMinutes`.
+ * - `offerNowSeats` or more: offered at once; `offerLaterSeats`: at `offerLaterMinutes`;
+ *   either way never before its own day (offersOpenFrom).
  */
 export function openCarAction(car: { seats: number; offered: boolean }, arriveBy: number, now: number, s: ScheduleSettings): OpenCarAction {
   if (car.seats <= 0) return { action: "CANCEL" };
   const m = minutesBefore(arriveBy, now);
   if (car.seats < s.offerLaterSeats) return m <= s.soloLiveMinutes ? { action: "TO_LIVE", reason: "ONE_SEAT" } : { action: "WAIT" };
   if (m <= s.noDriverMinutes) return { action: "TO_LIVE", reason: "NO_DRIVER" };
+  if (now < offersOpenFrom(arriveBy, s)) return { action: "WAIT" };
   if (!car.offered && (car.seats >= s.offerNowSeats || m <= s.offerLaterMinutes)) return { action: "OFFER" };
   return { action: "WAIT" };
 }
 
 /** When a car of this many seats is (or was) first offered to drivers; null: never (it becomes live). */
 export function offerOpensAt(seats: number, arriveBy: number, s: ScheduleSettings): number | null {
-  if (seats >= s.offerNowSeats) return Number.NEGATIVE_INFINITY;
-  if (seats >= s.offerLaterSeats) return arriveBy - s.offerLaterMinutes * MINUTE_MS;
+  if (seats >= s.offerNowSeats) return offersOpenFrom(arriveBy, s);
+  if (seats >= s.offerLaterSeats) return Math.max(offersOpenFrom(arriveBy, s), arriveBy - s.offerLaterMinutes * MINUTE_MS);
   return null;
 }
 
@@ -540,6 +572,37 @@ export function pickupWindowFor(leaveBy: number, pickups: number, s: ScheduleSet
 /** When the rider's reminder goes ("be ready"). */
 export function riderReminderAt(window: { start: number }, s: ScheduleSettings): number {
   return window.start - s.riderReminderMinutes * MINUTE_MS;
+}
+
+/** The rider's heads-up comes this long before the estimated pickup (2026-11-29, fixed). */
+export const SCHEDULE_PICKUP_REMINDER_MINUTES = 30;
+
+/**
+ * The 30-minute heads-up for one booking, at `now`:
+ * - "skip": booked less than 30 minutes before pickup, or pickup has passed
+ *   (never sent: it would come too late to help);
+ * - "send": it's due (the caller claims it once, in the database);
+ * - "wait": not yet.
+ */
+export function pickupReminderStep(pickupAt: number, bookedAt: number, now: number): "send" | "wait" | "skip" {
+  const due = pickupAt - SCHEDULE_PICKUP_REMINDER_MINUTES * MINUTE_MS;
+  if (bookedAt > due || now >= pickupAt) return "skip";
+  return now >= due ? "send" : "wait";
+}
+
+/** The heads-up's words: "Your CampusRide is coming at 8:38 AM. Be ready at your pickup 👍". */
+export function pickupReminderText(pickupAt: number): { title: string; body: string } {
+  return { title: "Scheduled ride", body: `Your CampusRide is coming at ${scheduleClock(pickupAt)}. Be ready at your pickup 👍` };
+}
+
+/** The estimated pickup for a rider alone in a car (the confirm screen): arrive-by less the trip, one pickup and the spare minutes. */
+export function pickupLeadMinutes(tripMinutes: number, s: Pick<ScheduleSettings, "pickupMinutesPerStop" | "leaveBufferMinutes">): number {
+  return Math.max(1, Math.round(tripMinutes)) + s.pickupMinutesPerStop + s.leaveBufferMinutes;
+}
+
+/** "Pickup around 8:38 AM. We'll remind you 30 min before." */
+export function pickupAroundText(pickupAt: number): string {
+  return `Pickup around ${scheduleClock(pickupAt)}. We'll remind you ${SCHEDULE_PICKUP_REMINDER_MINUTES} min before.`;
 }
 
 /** When the driver's reminder goes ("leave in 10 minutes"). */
@@ -567,6 +630,16 @@ export function cancelIsFree(arriveBy: number, now: number, s: ScheduleSettings)
   return now <= freeCancelUntil(arriveBy, s);
 }
 
+/** "Free to cancel until 8:50 AM", "… until 8:50 AM tomorrow". */
+export function freeCancelText(until: number, now: number): string {
+  return `Free to cancel until ${scheduleClock(until)}${scheduleDayOf(until, now) === "tomorrow" ? " tomorrow" : ""}`;
+}
+
+/** The rule after the free time, in friendly words. */
+export function strikeRuleText(s: Pick<ScheduleSettings, "strikesToBlock" | "blockDays">): string {
+  return `After that, cancelling or missing your pickup counts as a strike. ${s.strikesToBlock} strikes pause scheduling for ${s.blockDays} days.`;
+}
+
 /** True when a rider with this many strikes (in the window, since any last block) is stopped from scheduling. */
 export function strikesBlock(strikes: number, s: ScheduleSettings): boolean {
   return strikes >= s.strikesToBlock;
@@ -582,6 +655,7 @@ export function scheduleBlockUntil(now: number, s: ScheduleSettings): number {
 }
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 
 /** "Thu 4 Dec, 9:30" (Accra). */
@@ -695,11 +769,15 @@ export interface ScheduleOptions {
   /** Stopped from scheduling until then (ISO), with the words to show. */
   blockedUntil: string | null;
   blockedText: string | null;
-  days: Array<{ day: ScheduleDay; slots: ScheduleSlotView[] }>;
+  /** `closedText`: why the day has no times at all (tomorrow isn't an operating day), else null. */
+  days: Array<{ day: ScheduleDay; slots: ScheduleSlotView[]; closedText?: string | null }>;
   /** The price for 1, 2 and 3 seats on this trip (same as now). */
   sharedBySeats: [number, number, number];
   farTrip: boolean;
-  settings: Pick<ScheduleSettings, "slotMinutes" | "bookingCutoffMinutes" | "freeCancelMinutes" | "carSeats">;
+  settings: Pick<ScheduleSettings, "slotMinutes" | "bookingCutoffMinutes" | "freeCancelMinutes" | "carSeats"> &
+    Partial<Pick<ScheduleSettings, "strikesToBlock" | "blockDays">>;
+  /** Minutes from pickup to arrive-by for this trip alone (pickup ≈ arrive-by − this). Missing from older servers. */
+  pickupLeadMinutes?: number;
   serverTime: string;
 }
 
@@ -718,6 +796,8 @@ export interface ScheduledBookingView {
   driver: { firstName: string; carColor: string | null; carMake: string | null; carModel: string | null; plate: string | null; photoUrl: string | null } | null;
   pickupWindow: { start: string; end: string } | null;
   freeCancelUntil: string;
+  /** The estimated pickup (ISO): the driver's leave-by once accepted, else worked out from the car. Missing from older servers. */
+  pickupAround?: string | null;
   coming: boolean;
   /** The trip or live request it became (open it to track the driver). */
   rideId: string | null;
@@ -764,8 +844,27 @@ export interface DriverScheduleResponse {
   online: boolean;
   mine: DriverScheduledCarView[];
   open: DriverScheduledCarView[];
+  /** Tomorrow's booked cars, for planning: not open to drivers until that day. Missing from older servers. */
+  tomorrow?: DriverScheduledCarView[];
   serverTime: string;
 }
+
+/** The driver's Schedule tab, by Accra day: their trips and open cars today; tomorrow's (any kind) under Tomorrow. */
+export function driverScheduleDays(data: DriverScheduleResponse): {
+  today: { mine: DriverScheduledCarView[]; open: DriverScheduledCarView[] };
+  tomorrow: DriverScheduledCarView[];
+} {
+  const now = Date.parse(data.serverTime) || Date.now();
+  const isTomorrow = (c: DriverScheduledCarView) => scheduleDayOf(Date.parse(c.arriveBy), now) === "tomorrow";
+  const byTime = (a: DriverScheduledCarView, b: DriverScheduledCarView) => a.arriveBy.localeCompare(b.arriveBy);
+  return {
+    today: { mine: data.mine.filter((c) => !isTomorrow(c)), open: data.open.filter((c) => !isTomorrow(c)) },
+    tomorrow: [...data.mine.filter(isTomorrow), ...data.open.filter(isTomorrow), ...(data.tomorrow ?? [])].sort(byTime),
+  };
+}
+
+/** A tomorrow car's note on the driver's card. */
+export const SCHEDULE_TOMORROW_NOTE = "For planning. Opens to drivers tomorrow.";
 
 // ─── The rider app's "Book your ride ahead" intro ───────────────────────────
 
@@ -792,7 +891,7 @@ export function shouldShowScheduleIntro(input: {
 }
 
 export const SCHEDULE_INTRO_STEPS = [
-  { key: "ahead", title: "Schedule ahead", body: "Pick the time you need to arrive, later today." },
+  { key: "ahead", title: "Schedule ahead", body: "Pick the time you need to be there, today or tomorrow." },
   { key: "join", title: "Join a car going your way", body: "Share with students heading the same way. From GH₵7." },
   { key: "ontime", title: "Picked up on time", body: "Your driver is confirmed early, and we remind you before pickup." },
 ] as const;

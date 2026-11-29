@@ -24,7 +24,7 @@ import { bookScheduledSeat, cancelScheduledBooking, markComing } from "../servic
 import { acceptScheduledCar, driverCancelScheduledCar } from "../services/scheduled/dispatch";
 import { driverSchedule, riderBookingView, riderUpcomingBooking, scheduleOptionsFor } from "../services/scheduled/views";
 import { readScheduleSettingsRow, saveScheduleSettings } from "../services/scheduled/settings";
-import { scheduledDayForAdmin } from "../services/scheduled/admin";
+import { scheduledDayForAdmin, scheduledTomorrow } from "../services/scheduled/admin";
 
 /**
  * Scheduled Shared rides (2026-11-27): the rider's schedule screen, booking,
@@ -65,6 +65,7 @@ const SCHEMAS = {
   accept: { params: idParams, body: object({ source: oneOf(SCHEDULE_ACCEPTED_VIA) }) },
   driverCancel: { params: idParams, body: empty },
   adminDay: { querystring: object({ day: text(10) }) },
+  adminTomorrow: noInput,
   adminSettings: noInput,
   saveSettings: { body: settingsBody },
 };
@@ -242,6 +243,12 @@ export function registerScheduledRoutes(app: FastifyInstance, prisma: PrismaClie
     const { day } = (request.query ?? {}) as { day?: string };
     if (day !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(day)) return reply.code(400).send({ error: "day must be YYYY-MM-DD" });
     return reply.send(await scheduledDayForAdmin(prisma, day ?? null));
+  });
+
+  /** Overview's "Tomorrow's scheduled rides": counts and cars by pickup time and zone, with riders' first names. */
+  app.get("/admin/scheduled/tomorrow", { ...gate, schema: SCHEMAS.adminTomorrow }, async (request, reply) => {
+    if (!(await requireAdmin(request, reply))) return;
+    return reply.header("cache-control", "no-store").send(await scheduledTomorrow(prisma, { riderNames: true }));
   });
 
   async function settingsBodyOut() {

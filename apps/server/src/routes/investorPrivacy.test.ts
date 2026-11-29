@@ -21,6 +21,7 @@ let token: string;
 const userIds: string[] = [];
 let portalId: string;
 const rideIds: string[] = [];
+let scheduledCarId: string | null = null;
 
 /** A real-looking (not test-range) number: +233 24 …, unique per run. */
 const phone = () => `+23324${String(Math.floor(1_000_000 + Math.random() * 8_999_999))}`;
@@ -52,6 +53,13 @@ beforeAll(async () => {
     prisma.ride.create({ data: { ...base, type: "SHARED", status: "IN_PROGRESS", driverId: driver.id, matchedAt: new Date(now - 60_000), createdAt: new Date(now - 90_000), passengers: seat("PICKED_UP") } }),
   ]);
   rideIds.push(...rides.map((r) => r.id));
+  // A scheduled ride for tomorrow (Overview's "Tomorrow's scheduled rides"), with the rider's pins and note.
+  const tomorrow10 = new Date(startOfToday + 24 * 60 * 60_000 + 10 * 60 * 60_000);
+  const schedCar = await prisma.scheduledCar.create({ data: { arriveBy: tomorrow10 } });
+  scheduledCarId = schedCar.id;
+  await prisma.scheduledBooking.create({
+    data: { carId: schedCar.id, riderId: rider.id, arriveBy: tomorrow10, seats: 2, lockedFare: 1400, pickupZoneId: pickup.id, dropoffZoneId: dropoff.id, pickupLat: PIN.lat, pickupLng: PIN.lng, pickupLabel: "Night Market", dropoffLabel: "Main Library", pickupNote: "blue gate near room 14B" },
+  });
   await prisma.rating.create({ data: { rideId: rides[0]!.id, raterId: rider.id, rateeId: driver.id, stars: 5, comment: "Kwabena drives well, call me 0241112223" } }).catch(() => undefined);
   const investor = await prisma.portalUser.create({ data: { name: "Isaac Investor", phone: phone(), role: "INVESTOR", passwordHash: "scrypt$x", passwordSetAt: new Date(), createdBy: rider.id } });
   portalId = investor.id;
@@ -60,6 +68,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  if (scheduledCarId) await prisma.scheduledCar.deleteMany({ where: { id: scheduledCarId } });
   await prisma.rating.deleteMany({ where: { rideId: { in: rideIds } } });
   await prisma.ride.deleteMany({ where: { id: { in: rideIds } } });
   await prisma.driver.deleteMany({ where: { userId: { in: userIds } } });
@@ -101,6 +110,7 @@ describe("investor answers carry no personal data", () => {
     `/investor/supply-demand?from=${from}&to=${to}`,
     `/investor/cancellations?from=${from}&to=${to}`,
     `/investor/refused-bookings?from=${from}&to=${to}`,
+    "/investor/scheduled-tomorrow",
     "/finance/summary",
     "/finance/entries",
   ];
@@ -123,6 +133,14 @@ describe("investor answers carry no personal data", () => {
     // The same driver, the same code.
     expect(mine.find((r) => r.status === "picked_up")!.driver).toBe(done.driver);
     expect(Object.keys(done).sort()).toEqual(["booking", "driver", "dropoff", "fareFinal", "farePesewas", "pickup", "ref", "requestedAt", "seats", "status", "statusLabel", "times", "type"]);
+  });
+
+  it("tomorrow's scheduled rides: counts, times and zones, no names", async () => {
+    const body = JSON.parse(await investorGet("/investor/scheduled-tomorrow")) as { bookings: number; seats: number; rows: Array<Record<string, unknown>> };
+    expect(body.bookings).toBeGreaterThanOrEqual(1);
+    const row = body.rows.find((r) => r.carId === scheduledCarId)!;
+    expect(row).toMatchObject({ seats: 2, bookings: 1 });
+    expect(Object.keys(row).sort()).toEqual(["accepted", "arriveBy", "bookings", "carId", "dropoffZone", "pickupAround", "pickupZone", "seats"]);
   });
 
   it("a personal field in an investor answer is refused before it is sent", async () => {

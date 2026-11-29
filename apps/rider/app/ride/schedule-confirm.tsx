@@ -4,7 +4,16 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Alert, Image, ScrollView, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import type { TripEnd } from "@rida/shared";
-import { scheduledConfirmLine, seatsWord, tripEndBody, tripEndFromParams } from "@rida/shared";
+import {
+  DEFAULT_SCHEDULE_SETTINGS,
+  freeCancelText,
+  pickupAroundText,
+  scheduledConfirmLine,
+  seatsWord,
+  strikeRuleText,
+  tripEndBody,
+  tripEndFromParams,
+} from "@rida/shared";
 import {
   BackButton,
   Button,
@@ -32,9 +41,32 @@ export function reserveLabel(seats: number, fare: number): string {
 }
 
 /**
+ * The confirm screen's words for when: "Pickup around 8:58 AM. We'll remind
+ * you 30 min before." and "Free to cancel until 8:50 AM tomorrow. After
+ * that, …" (the rule as it is: free until `freeCancel` minutes before the
+ * arrive-by time). Without a pickup estimate (an older server), the old line.
+ */
+export function confirmTimeWords(
+  arriveBy: number,
+  now: number,
+  params: { pickupLead?: string; freeCancel?: string; strikes?: string; blockDays?: string },
+): { pickup: string; cancel: string; rule: string } {
+  const lead = Number(params.pickupLead);
+  const freeMinutes = Number(params.freeCancel) || DEFAULT_SCHEDULE_SETTINGS.freeCancelMinutes;
+  return {
+    pickup: Number.isFinite(lead) && lead > 0 ? pickupAroundText(arriveBy - lead * 60_000) : "We remind you before pickup",
+    cancel: freeCancelText(arriveBy - freeMinutes * 60_000, now),
+    rule: strikeRuleText({
+      strikesToBlock: Number(params.strikes) || DEFAULT_SCHEDULE_SETTINGS.strikesToBlock,
+      blockDays: Number(params.blockDays) || DEFAULT_SCHEDULE_SETTINGS.blockDays,
+    }),
+  };
+}
+
+/**
  * Confirm a scheduled ride, step 3 of 3: "Scheduled · arrive by 9:20 AM ·
- * Today", the trip, seats, the car to join if one was picked, the price
- * (cash on the day) and the free-cancel rule, then Reserve.
+ * Tomorrow", the trip, seats, the car to join if one was picked, the price
+ * (cash on the day), about when pickup is, and the free-cancel rule, then Reserve.
  */
 export default function ScheduleConfirmScreen() {
   const router = useRouter();
@@ -46,6 +78,7 @@ export default function ScheduleConfirmScreen() {
   const fare = Number(params.fare) || 0;
   const arriveBy = Date.parse(params.arriveBy ?? "");
   const [busy, setBusy] = useState(false);
+  const words = Number.isFinite(arriveBy) ? confirmTimeWords(arriveBy, serverNow(), params) : null;
 
   async function reserve() {
     if (!pickup || !dropoff || !Number.isFinite(arriveBy)) return;
@@ -115,8 +148,8 @@ export default function ScheduleConfirmScreen() {
           <Fact icon="people-outline" text={`Shared · ${seatsWord(seats)}`} />
           {params.driver ? <Fact icon="car-outline" text={`Joining ${params.driver}'s car`} /> : <Fact icon="car-outline" text="We confirm your driver as the car fills" />}
           <Fact icon="cash-outline" text={`${formatCedis(fare)} · cash on the day`} />
-          <Fact icon="notifications-outline" text="We remind you before pickup" />
-          <Fact icon="close-circle-outline" text={`Free to cancel until ${Number(params.freeCancel) || 30} minutes before`} />
+          <Fact icon="notifications-outline" text={words?.pickup ?? "We remind you before pickup"} />
+          {words ? <Fact icon="close-circle-outline" text={`${words.cancel}.`} note={words.rule} /> : null}
         </FadeIn>
       </ScrollView>
       <View style={styles.footer}>
@@ -131,13 +164,18 @@ export default function ScheduleConfirmScreen() {
   );
 }
 
-function Fact({ icon, text }: { icon: keyof typeof Ionicons.glyphMap; text: string }) {
+function Fact({ icon, text, note }: { icon: keyof typeof Ionicons.glyphMap; text: string; note?: string }) {
   return (
     <View style={styles.fact}>
       <Ionicons name={icon} size={20} color={colors.ink2} />
-      <Text variant="subhead" style={styles.flex}>
-        {text}
-      </Text>
+      <View style={styles.flex}>
+        <Text variant="subhead">{text}</Text>
+        {note ? (
+          <Text variant="caption" color="tertiary">
+            {note}
+          </Text>
+        ) : null}
+      </View>
     </View>
   );
 }
