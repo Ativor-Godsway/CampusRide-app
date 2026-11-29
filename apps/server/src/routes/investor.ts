@@ -108,6 +108,8 @@ export function registerInvestorRoutes(app: FastifyInstance, prisma: PrismaClien
       afterMatch: body.afterMatch,
       byHour: body.byHour,
       reasons: body.reasons,
+      // Scheduled rides: counts and reasons only (no notes).
+      scheduled: body.scheduled,
       // The list of cancelled rides names riders and drivers: not here.
       rides: [],
       driverCancels: { count: body.driverCancels.count, reasons: body.driverCancels.reasons, rows: [] },

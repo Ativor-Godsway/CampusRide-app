@@ -828,6 +828,8 @@ export interface DriverScheduledCarView {
   label: string;
   /** This driver holds it. */
   mine: boolean;
+  /** This driver gave it back and may take it again (the button says "Take it back"). Missing from older servers. */
+  takeBack?: boolean;
   canAccept: boolean;
   /** Why not, in words. */
   note: string | null;
@@ -862,6 +864,9 @@ export function driverScheduleDays(data: DriverScheduleResponse): {
     tomorrow: [...data.mine.filter(isTomorrow), ...data.open.filter(isTomorrow), ...(data.tomorrow ?? [])].sort(byTime),
   };
 }
+
+/** A given-back car's note on the driver's card. */
+export const SCHEDULE_TAKE_BACK_NOTE = "You gave this trip back. You can take it again while no other driver has it.";
 
 /** A tomorrow car's note on the driver's card. */
 export const SCHEDULE_TOMORROW_NOTE = "For planning. Opens to drivers tomorrow.";

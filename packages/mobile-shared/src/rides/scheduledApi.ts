@@ -6,6 +6,7 @@ import {
   type DriverScheduleResponse,
   type ScheduleAcceptedVia,
   type ScheduleOptions,
+  type ScheduledCancelReason,
   type ScheduledBookingView,
 } from "@rida/shared";
 import { api } from "../auth/apiClient";
@@ -60,8 +61,13 @@ export async function getMyScheduledRide(): Promise<MyScheduledRide> {
   return { booking: res.data.booking ?? null, enabled: res.data.enabled !== false, intro: { show: res.data.intro?.show === true } };
 }
 
-export async function cancelScheduledRide(bookingId: string): Promise<{ strike: boolean; blockedUntil: string | null }> {
-  const res = await api.post<{ strike: boolean; blockedUntil: string | null }>(`${SCHEDULE_PATHS.booking(bookingId)}/cancel`, {});
+/** Cancel, with why (optional: feedback only, it never changes free or strike). */
+export async function cancelScheduledRide(
+  bookingId: string,
+  why: { reason: ScheduledCancelReason; note?: string | null } | null = null,
+): Promise<{ strike: boolean; blockedUntil: string | null }> {
+  const body = why ? { reason: why.reason, note: why.note?.trim() ? why.note.trim() : null } : {};
+  const res = await api.post<{ strike: boolean; blockedUntil: string | null }>(`${SCHEDULE_PATHS.booking(bookingId)}/cancel`, body);
   return res.data;
 }
 

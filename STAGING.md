@@ -376,7 +376,7 @@ Then check:
 
 - **Accept** car 1 in the pop-up. It moves to "My scheduled trips" with its riders and a **Leave by** time. Yaw gets a reminder notification 10 minutes before leave-by. At leave-by, the car becomes a normal trip and opens on its own.
 - **Overlap:** try to accept car 2 with Yaw. If it is under 25 minutes from car 1, it says so. Car 2 is 30 minutes away by default, so it accepts.
-- **Give back** car 1 (before leave-by). It is open again, and the riders hear "Finding you a new driver".
+- **Give back** car 1 (before leave-by). It is open again, and the riders hear "Finding you a new driver". **Take it back:** it stays in Yaw's Schedule tab with "Take it back" while no other driver has it and pickup hasn't started (even when it isn't on offer to others at that moment). Both show in the log and as "given back 1× · taken back 1×" on the admin Scheduled page.
 - **No driver:** leave car 2 alone. At 25 minutes before, its riders become live requests.
 - **Admin site** (`npm run staging:admin`), **Scheduled**: the day's slots and cars, accepted, converted to live, no-shows and strikes. **Settings → Scheduled rides** has every number, and the intro switch.
 
@@ -393,7 +393,8 @@ To try the paths faster, lower the numbers in Settings → Scheduled rides on st
 5. Home now shows the card: seats filled ("2 of 4 seats filled"), "Waiting for riders". Once Yaw accepts, it shows "Car confirmed", Yaw, the car and the pickup window, plus "I'm coming". 30 minutes before the estimated pickup, Ama gets "Your CampusRide is coming at 8:38 AM. Be ready at your pickup 👍" (once, even with no driver yet; not if she booked less than 30 minutes before pickup, or cancelled). 10 minutes before the pickup window, she also gets the reminder with an "I'm coming" button.
 6. **Join a car that already has a driver:** once Yaw has accepted a car, sign in as Kofi (`99 000 0002`) and open the same time. The chip and the tile say "Join Yaw's car · 1 seat left". This stays open after the 20-minute cutoff, until the car's leave-by time.
 7. **Matching by direction:** as Ama, book Pentagon → TF Hall for a time. As Kofi, book Pentagon → Alexander Kwapong Hall for the same time. They get different cars (the Schedule tab and the admin Scheduled page show two cars), and Kofi's tile doesn't count Ama as "going your way". Pentagon → a place next to TF does join Ama's car. The limits are in admin Settings → Scheduled rides: most extra route per added rider (1,000 m), while the car has few riders (1,500 m), and most extra driving (5 min).
-8. **Cancel and strikes (Esi, `99 000 0003`):** cancel more than 30 minutes before the time: free. Book again and cancel within 30 minutes: a strike. A second strike blocks scheduling for 7 days, and the screen says until when. To clear Esi's strikes and block on staging, run `npm run staging:accounts`.
+8. **Home card and cancel reasons:** the Home card shows only the pickup time, from → to and the driver (name and photo once assigned). Tap it for the details sheet: arrive-by, pickup around (or the driver's window), seats and price, the driver and car, "Free to cancel until …", and Cancel ride. Cancel asks "Cancel your 9:00 AM ride?", then "Why are you cancelling?" (the live-ride reasons plus "Class time changed"). The reason shows on the admin Cancellations page under "Scheduled rides cancelled by riders".
+9. **Cancel and strikes (Esi, `99 000 0003`):** cancel more than 30 minutes before the time: free. Book again and cancel within 30 minutes: a strike. A second strike blocks scheduling for 7 days, and the screen says until when. To clear Esi's strikes and block on staging, run `npm run staging:accounts`.
 
 ### The driver side (Yaw)
 

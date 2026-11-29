@@ -122,6 +122,20 @@ describe("rider", () => {
     expect(after.json().booking).toBeNull();
   });
 
+  it("cancel with a reason: saved on the booking; an unknown reason or a note without one is refused", async () => {
+    const rider = await as("RIDER");
+    const { options, arriveBy } = await laterSlot(rider.auth);
+    const booked = await app.inject({ method: "POST", url: "/rides/scheduled", headers: rider.auth, payload: { ...ends, arriveBy, seats: 1, shownFarePesewas: options.sharedBySeats[0] } });
+    const id = booked.json().booking.id as string;
+    const url = `/rides/scheduled/${id}/cancel`;
+    expect((await app.inject({ method: "POST", url, headers: rider.auth, payload: { reason: "BORED" } })).statusCode).toBe(400);
+    expect((await app.inject({ method: "POST", url, headers: rider.auth, payload: { note: "just because" } })).statusCode).toBe(400);
+    expect((await prisma.scheduledBooking.findUniqueOrThrow({ where: { id } })).status).toBe("BOOKED");
+    const res = await app.inject({ method: "POST", url, headers: rider.auth, payload: { reason: "CLASS_TIME_CHANGED", note: null } });
+    expect(res.json()).toMatchObject({ cancelled: true, strike: false });
+    expect(await prisma.scheduledBooking.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: "CANCELLED", cancelReason: "CLASS_TIME_CHANGED", cancelNote: null });
+  });
+
   it("a driver can't book, and a slot off the grid is refused", async () => {
     const driver = await as("DRIVER");
     const res = await app.inject({ method: "POST", url: "/rides/scheduled/options", headers: driver.auth, payload: { ...ends } });

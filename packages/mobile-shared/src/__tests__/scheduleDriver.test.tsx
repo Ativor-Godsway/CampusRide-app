@@ -11,7 +11,7 @@ import { installFakeServer } from "./fakeServer";
 import { freshLaunch, storeRefreshToken } from "./routes";
 // The driver app's real card and Schedule tab, and the rider app's Home entry card.
 import { ScheduledCarCard, routeSummary } from "../../../../apps/driver/components/schedule/ScheduledCarCard";
-import DriverScheduleScreen from "../../../../apps/driver/app/(tabs)/schedule";
+import DriverScheduleScreen, { dayTabLabel } from "../../../../apps/driver/app/(tabs)/schedule";
 import { ScheduleAheadCard } from "../../../../apps/rider/components/schedule/ScheduleAheadCard";
 
 /**
@@ -135,7 +135,7 @@ describe("the driver's Schedule tab", () => {
     ...extra,
   });
 
-  it("Today and Tomorrow sections: tomorrow's cars for planning, no Accept until their day", async () => {
+  it("a Today / Tomorrow switch with counts; tomorrow's cars for planning, no Accept until their day", async () => {
     await openTab({
       online: true,
       mine: [],
@@ -146,10 +146,13 @@ describe("the driver's Schedule tab", () => {
       ],
       serverTime,
     });
-    expect(await screen.findByText("Tomorrow", {}, { timeout: 8000 })).toBeOnTheScreen();
-    expect(screen.getByText("Today")).toBeOnTheScreen();
-    // Today's open car can be accepted; tomorrow's can't (yet).
+    expect(await screen.findByText("Tomorrow · 2", {}, { timeout: 8000 })).toBeOnTheScreen();
+    expect(screen.getByText("Today · 1")).toBeOnTheScreen();
+    // Today first: its open car can be accepted; tomorrow's aren't shown until the switch.
     expect(screen.getAllByText(/^Accept · /)).toHaveLength(1);
+    expect(screen.queryByText("For planning. Opens to drivers tomorrow.")).toBeNull();
+    await act(async () => void (await fireEvent.press(screen.getByLabelText("Tomorrow · 2"))));
+    expect(screen.queryByText(/^Accept · /)).toBeNull();
     expect(screen.getAllByText("For planning. Opens to drivers tomorrow.")).toHaveLength(2);
     expect(screen.getByText("8:00 AM")).toBeOnTheScreen();
     expect(screen.getByText("9:30 AM")).toBeOnTheScreen();
@@ -161,8 +164,21 @@ describe("the driver's Schedule tab", () => {
 
   it("nothing booked for tomorrow (or an older server)", async () => {
     await openTab({ online: true, mine: [], open: [], serverTime });
-    expect(await screen.findByText("Nothing booked for tomorrow yet.", {}, { timeout: 8000 })).toBeOnTheScreen();
-    expect(screen.getByText("No open scheduled cars")).toBeOnTheScreen();
+    expect(await screen.findByText("No open scheduled cars", {}, { timeout: 8000 })).toBeOnTheScreen();
+    await act(async () => void (await fireEvent.press(screen.getByLabelText("Tomorrow · 0"))));
+    expect(screen.getByText("Nothing booked for tomorrow yet")).toBeOnTheScreen();
+    expect(dayTabLabel("today", null)).toBe("Today");
+  });
+
+  it("a car the driver gave back: Take it back", async () => {
+    await openTab({
+      online: true,
+      mine: [],
+      open: [open("back-1", at(19), { takeBack: true, note: "You gave this trip back. You can take it again while no other driver has it." })],
+      serverTime,
+    });
+    expect(await screen.findByText("Take it back · GH₵21", {}, { timeout: 8000 })).toBeOnTheScreen();
+    expect(screen.getByText("You gave this trip back. You can take it again while no other driver has it.")).toBeOnTheScreen();
   });
 });
 
@@ -171,7 +187,8 @@ describe("the rider's Home entry", () => {
     const onPress = jest.fn();
     await render(<ScheduleAheadCard onPress={onPress} />);
     expect(screen.getByText("Schedule ahead")).toBeOnTheScreen();
-    expect(screen.getByText("Book your ride to class ahead. Join a car going your way.")).toBeOnTheScreen();
+    expect(screen.getByText("Book before class. Join a car before it arrives.")).toBeOnTheScreen();
+    expect(screen.getByText("Schedule")).toBeOnTheScreen();
     await act(async () => void (await fireEvent.press(screen.getByTestId("schedule-ahead"))));
     expect(onPress).toHaveBeenCalled();
   });

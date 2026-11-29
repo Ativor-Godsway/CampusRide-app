@@ -28,6 +28,12 @@ export const LIVE_REASON_WORDS: Record<string, string> = {
   LATE: "Past its time",
 };
 
+/** "given back 2× · taken back 1×" (from the log), or null. */
+export function handBackWords(c: Pick<ScheduledCarRow, "givenBack" | "takenBack">): string | null {
+  const parts = [c.givenBack ? `given back ${c.givenBack}×` : null, c.takenBack ? `taken back ${c.takenBack}×` : null].filter(Boolean);
+  return parts.length ? parts.join(" · ") : null;
+}
+
 /** The cars of one day as table rows, one per car, in slot order. */
 export function carRows(body: ScheduledDayBody): Array<ScheduledCarRow & { arriveBy: string }> {
   return body.slots.flatMap((s) => s.cars.map((c) => ({ ...c, arriveBy: s.arriveBy })));
@@ -48,7 +54,17 @@ const COLUMNS: Column<ScheduledCarRow & { arriveBy: string }>[] = [
     ),
     sortValue: (c) => c.status,
   },
-  { key: "driver", header: "Driver", render: (c) => c.driverName ?? <span className="muted">—</span>, phoneHidden: true },
+  {
+    key: "driver",
+    header: "Driver",
+    render: (c) => (
+      <span>
+        {c.driverName ?? <span className="muted">—</span>}
+        {handBackWords(c) ? <span className="muted small"> · {handBackWords(c)}</span> : null}
+      </span>
+    ),
+    phoneHidden: true,
+  },
   { key: "leave", header: "Leave by", render: (c) => (c.leaveBy ? <span className="num">{scheduleClock(c.leaveBy)}</span> : <span className="muted">—</span>), phoneHidden: true },
   { key: "noshow", header: "No-shows", render: (c) => <span className="num">{c.noShows}</span>, align: "right", phoneHidden: true },
 ];

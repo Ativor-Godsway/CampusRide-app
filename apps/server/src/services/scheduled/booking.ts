@@ -15,6 +15,7 @@ import {
   scheduleClock,
   seatsFilledLabel,
   slotProblem,
+  type ScheduledCancelReason,
 } from "@rida/shared";
 import { emitToDrivers } from "../../realtime/rideSocket";
 import { assertCanBook } from "../launch/launchSettings";
@@ -191,7 +192,14 @@ async function afterSeatsChanged(
  * before; after that it is a strike (and may stop them scheduling). Once the
  * trip has started, cancelling is the ride screen's usual cancel.
  */
-export async function cancelScheduledBooking(prisma: PrismaClient, riderId: string, bookingId: string, now: Date = new Date()) {
+export async function cancelScheduledBooking(
+  prisma: PrismaClient,
+  riderId: string,
+  bookingId: string,
+  now: Date = new Date(),
+  /** Why, as the rider told us (optional: older builds send none). Feedback only: never changes free or strike. */
+  why: { reason: ScheduledCancelReason | null; note: string | null } = { reason: null, note: null },
+) {
   const s = scheduleSettings();
   const booking = await prisma.scheduledBooking.findFirst({ where: { id: bookingId, riderId } });
   if (!booking) throw new ScheduleError("NOT_FOUND", "Scheduled ride not found.", 404);
@@ -201,10 +209,10 @@ export async function cancelScheduledBooking(prisma: PrismaClient, riderId: stri
   const late = !cancelIsFree(booking.arriveBy.getTime(), now.getTime(), s);
   const { count } = await prisma.scheduledBooking.updateMany({
     where: { id: bookingId, status: "BOOKED" },
-    data: { status: "CANCELLED", cancelledAt: now, lateCancel: late },
+    data: { status: "CANCELLED", cancelledAt: now, lateCancel: late, cancelReason: why.reason, cancelNote: why.reason ? why.note : null },
   });
   if (count === 0) throw new ScheduleError("NOT_CANCELLABLE", "Your ride has started. Cancel it from the ride screen.");
-  await logScheduleEvent(prisma, { carId: booking.carId, bookingId, kind: "RIDER_CANCELLED", detail: late ? "late" : "free" });
+  await logScheduleEvent(prisma, { carId: booking.carId, bookingId, kind: "RIDER_CANCELLED", detail: `${late ? "late" : "free"}${why.reason ? ` ${why.reason}` : ""}` });
   const { blockedUntil } = late ? await addStrike(prisma, { riderId, bookingId, carId: booking.carId, kind: "LATE_CANCEL" }, now) : { blockedUntil: null };
   await afterSeatsChanged(prisma, booking.carId, now, {
     riderId,

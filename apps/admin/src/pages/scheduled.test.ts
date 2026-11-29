@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SCHEDULE_SETTINGS, SCHEDULE_SETTING_FIELDS, scheduleSettingsProblem } from "@rida/shared";
-import { CAR_STATUS_WORDS, carRows } from "./Scheduled";
+import { CAR_STATUS_WORDS, carRows, handBackWords } from "./Scheduled";
 import { scheduleValues } from "../screens/ScheduleSettingsCard";
 
 describe("admin: scheduled rides", () => {
@@ -27,5 +27,13 @@ describe("admin: scheduled rides", () => {
     const inputs = Object.fromEntries(SCHEDULE_SETTING_FIELDS.map((f) => [f.key, String(DEFAULT_SCHEDULE_SETTINGS[f.key])]));
     expect(scheduleValues(true, true, inputs)).toEqual(DEFAULT_SCHEDULE_SETTINGS);
     expect(scheduleSettingsProblem(scheduleValues(true, false, { ...inputs, slotMinutes: "ten" }))).not.toBeNull();
+  });
+});
+
+describe("give-backs and take-backs", () => {
+  it("in words beside the driver, from the log", () => {
+    expect(handBackWords({ givenBack: 2, takenBack: 1 })).toBe("given back 2× · taken back 1×");
+    expect(handBackWords({ givenBack: 1 })).toBe("given back 1×");
+    expect(handBackWords({})).toBeNull();
   });
 });

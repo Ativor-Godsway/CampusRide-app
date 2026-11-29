@@ -1451,6 +1451,9 @@ model ScheduledBooking {
   cancelledAt     DateTime?
   /// Cancelled after the free-cancel time (a strike).
   lateCancel      Boolean                @default(false)
+  /// Why the rider cancelled (@rida/shared SCHEDULED_CANCEL_REASONS) and their note with "Other".
+  cancelReason    String?                @db.VarChar(30)
+  cancelNote      String?                @db.VarChar(200)
   /// The "be ready" reminder push, and the rider's "I'm coming".
   remindedAt      DateTime?
   /// The 30-minute "Your CampusRide is coming at …" heads-up (sent once, never reset).

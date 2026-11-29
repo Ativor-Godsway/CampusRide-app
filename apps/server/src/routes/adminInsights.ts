@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { PrismaClient } from "@prisma/client";
-import { DRIVER_CANCEL_REASON_LABELS, RIDER_CANCEL_REASON_LABELS } from "@rida/shared";
+import { DRIVER_CANCEL_REASON_LABELS, RIDER_CANCEL_REASON_LABELS, SCHEDULED_CANCEL_REASON_LABELS } from "@rida/shared";
 import { useRequestValidation } from "../http/validation";
 import { adminOnly, requireAdmin, requireAuth } from "../middleware/auth";
 import { idParams, noInput, object, oneOf, text } from "../http/schemas";
@@ -489,13 +489,14 @@ export function cancellationsBody(prisma: PrismaClient, p: Period) {
       entry.count += 1;
       reasons.set(key, entry);
     }
-    const [rows, driverCancels] = await Promise.all([
+    const [rows, driverCancels, scheduled] = await Promise.all([
       prisma.ride.findMany({
         where: { id: { in: cancelled.map((r) => r.id).slice(-500) } },
         select: RIDE_ROW_SELECT,
         orderBy: { createdAt: "desc" },
       }),
       loadDriverCancels(prisma, p),
+      scheduledCancels(prisma, p),
     ]);
     return {
       generatedAt: new Date().toISOString(),
@@ -509,6 +510,34 @@ export function cancellationsBody(prisma: PrismaClient, p: Period) {
       reasons: [...reasons.values()].sort((a, b) => b.count - a.count),
       rides: rows.map(rideRow),
       driverCancels,
+      scheduled,
     };
   });
+}
+
+/**
+ * Scheduled bookings riders cancelled in the period (by when they cancelled,
+ * before their ride started): how many, free or late (a strike), and why, as
+ * they told us (2026-11-30; "Not given" for older app builds). Counts and
+ * labels only: the same for the admin and the investor.
+ */
+export async function scheduledCancels(prisma: PrismaClient, p: Period) {
+  const rows = await prisma.scheduledBooking.findMany({
+    where: { status: "CANCELLED", cancelledAt: { gte: p.from, lt: p.to }, rider: { isReviewDemo: false } },
+    select: { cancelReason: true, lateCancel: true },
+  });
+  const reasons = new Map<string, { reason: string; label: string; count: number }>();
+  for (const r of rows) {
+    const key = r.cancelReason ?? "NOT_GIVEN";
+    const label = r.cancelReason ? (SCHEDULED_CANCEL_REASON_LABELS[r.cancelReason as keyof typeof SCHEDULED_CANCEL_REASON_LABELS] ?? r.cancelReason) : "Not given";
+    const entry = reasons.get(key) ?? { reason: key, label, count: 0 };
+    entry.count += 1;
+    reasons.set(key, entry);
+  }
+  return {
+    cancellations: rows.length,
+    free: rows.filter((r) => !r.lateCancel).length,
+    late: rows.filter((r) => r.lateCancel).length,
+    reasons: [...reasons.values()].sort((a, b) => b.count - a.count),
+  };
 }

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useRouter } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -57,7 +57,7 @@ import { chooseRideParams, usePlaces, useResolvePickup } from "../../lib/chooseR
 import { useHomeLocation } from "../../lib/homeLocation";
 import { useScheduleIntro, type IntroClose } from "../../lib/scheduleIntro";
 import { ScheduleIntroSheet } from "../../components/schedule/ScheduleIntroSheet";
-import { UpcomingRideCard } from "../../components/schedule/UpcomingRideCard";
+import { ScheduledRideSheet, UpcomingRideCard } from "../../components/schedule/UpcomingRideCard";
 import { ScheduleAheadCard } from "../../components/schedule/ScheduleAheadCard";
 
 /** "Good evening": by the phone's clock. */
@@ -114,6 +114,9 @@ export default function HomeTab() {
   // The upcoming scheduled ride (rides/scheduled.ts) and the "Book your ride ahead" intro.
   const scheduled = useMyScheduledRide();
   const booking = scheduled.data?.booking ?? null;
+  // The scheduled ride's details sheet (a tap on its card).
+  const [bookingOpen, setBookingOpen] = useState(false);
+  const closeBooking = useCallback(() => setBookingOpen(false), []);
   const intro = useScheduleIntro(activeRide === undefined ? undefined : activeRide === null ? scheduled.data?.intro.show : false);
 
   // Own cache key: the Rides tab caches history pages, a different shape.
@@ -225,10 +228,7 @@ export default function HomeTab() {
 
         {booking && !(activeRide && booking.state === "DRIVER_ON_THE_WAY") ? (
           <FadeIn>
-            <UpcomingRideCard
-              booking={booking}
-              onTrack={activeRide ? () => router.push({ pathname: "/ride/type", params: activeRideParams(activeRide) }) : undefined}
-            />
+            <UpcomingRideCard booking={booking} onPress={() => setBookingOpen(true)} />
           </FadeIn>
         ) : null}
 
@@ -306,6 +306,20 @@ export default function HomeTab() {
           </ScrollView>
         ) : null}
       </BottomSheet>
+      {/* Over the map sheet: the scheduled ride's details. */}
+      <ScheduledRideSheet
+        booking={booking}
+        visible={bookingOpen}
+        onDismiss={closeBooking}
+        onTrack={
+          activeRide
+            ? () => {
+                setBookingOpen(false);
+                router.push({ pathname: "/ride/type", params: activeRideParams(activeRide) });
+              }
+            : undefined
+        }
+      />
     </View>
   );
 }
