@@ -72,6 +72,32 @@ describe("renewing the session", () => {
     expect(s.ended).toBe("Please sign in again.");
   });
 
+  it("renewals take turns through the browser's lock (one tab at a time), and the waiting one uses the new tokens", async () => {
+    const s = hooks({ accessToken: "a1", refreshToken: "r1" });
+    // A stand-in for navigator.locks: one holder at a time, in order.
+    let queue: Promise<unknown> = Promise.resolve();
+    const lockNames: string[] = [];
+    vi.stubGlobal("navigator", {
+      locks: {
+        request: <T,>(name: string, cb: () => Promise<T>) => {
+          lockNames.push(name);
+          const run = queue.then(cb);
+          queue = run.catch(() => undefined);
+          return run;
+        },
+      },
+    });
+    let n = 1;
+    const fetcher = vi.fn(async () => {
+      n += 1;
+      return new Response(JSON.stringify({ accessToken: `a${n}`, refreshToken: `r${n}` }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    await keepSessionAlive();
+    expect(lockNames).toEqual(["campusride.admin.renew"]);
+    expect(s).toMatchObject({ refreshToken: "r2", ended: null });
+  });
+
   it("two tabs: if another tab renewed meanwhile, its tokens are used, not a sign-out", async () => {
     const s = hooks({ accessToken: "a1", refreshToken: "r1" });
     vi.stubGlobal(

@@ -146,9 +146,12 @@ const RENEW_LOCK = "campusride.admin.renew";
 /**
  * Runs `work` while no other tab of the site is renewing (Web Locks; every
  * browser the admin site supports has them). Without the API it just runs.
+ * `navigator` itself may not exist outside a browser (Node 20 has none), so
+ * it is looked up, never assumed.
  */
 function inRenewLock<T>(work: () => Promise<T>): Promise<T> {
-  const locks = (navigator as Navigator & { locks?: { request(name: string, cb: () => Promise<T>): Promise<T> } }).locks;
+  const nav = typeof navigator === "undefined" ? undefined : (navigator as Navigator & { locks?: { request(name: string, cb: () => Promise<T>): Promise<T> } });
+  const locks = nav?.locks;
   return locks ? locks.request(RENEW_LOCK, work) : work();
 }
 
