@@ -187,7 +187,7 @@ describe("the rider's Home entry", () => {
     const onPress = jest.fn();
     await render(<ScheduleAheadCard onPress={onPress} />);
     expect(screen.getByText("Schedule ahead")).toBeOnTheScreen();
-    expect(screen.getByText("Book before class. Join a car before it arrives.")).toBeOnTheScreen();
+    expect(screen.getByText("Book ahead for faster pickup. Join a car before it arrives.")).toBeOnTheScreen();
     expect(screen.getByText("Schedule")).toBeOnTheScreen();
     await act(async () => void (await fireEvent.press(screen.getByTestId("schedule-ahead"))));
     expect(onPress).toHaveBeenCalled();

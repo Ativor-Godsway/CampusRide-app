@@ -5,7 +5,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { PressableScale, Text, colors, radii, spacing } from "@rida/mobile-shared";
 
 export const SCHEDULE_AHEAD_TITLE = "Schedule ahead";
-export const SCHEDULE_AHEAD_LINE = "Book before class. Join a car before it arrives.";
+export const SCHEDULE_AHEAD_LINE = "Book ahead for faster pickup. Join a car before it arrives.";
 
 /**
  * Home's way into Schedule mode (under "Where to?"): where to → the time →
@@ -65,7 +65,7 @@ export function ScheduleAheadCard({ onPress }: { onPress: () => void }) {
         <View style={styles.hint}>
           <Ionicons name="time-outline" size={14} color={colors.green100} />
           <Text variant="caption" style={styles.hintText}>
-            Today or tomorrow · from GH₵7
+            From GH₵7 shared
           </Text>
         </View>
         <View style={styles.button}>
