@@ -3,9 +3,12 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { Pressable, ScrollView, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import type { ScheduleSlotView, TripEnd } from "@rida/shared";
+import type { ScheduleDay, ScheduleOptions, ScheduleSlotView, TripEnd } from "@rida/shared";
 import {
   MAX_SHARED_BOOKING_SEATS,
+  pickupAroundText,
+  scheduleDayClosedText,
+  scheduleDayStart,
   SCHEDULE_JOIN_HINT,
   SCHEDULE_SOONER_TEXT,
   firstChoice,
@@ -32,6 +35,7 @@ import {
   Notice,
   PressableScale,
   Screen,
+  SegmentedControl,
   Skeleton,
   Stepper,
   Text,
@@ -55,14 +59,37 @@ export function tileWidth(rowWidth: number, columns = TILE_COLUMNS, gap = TILE_G
   return Math.floor((rowWidth - gap * (columns - 1)) / columns);
 }
 
+const DAY_MS = 24 * 60 * 60_000;
+
+/**
+ * The Today / Tomorrow switch: whether the server offers tomorrow at all
+ * (older servers don't: no switch), whether it can be picked (it has
+ * times), why not in words, and the day to show first (today while it has
+ * times left, else tomorrow).
+ */
+export function dayChoice(data: Pick<ScheduleOptions, "days"> | undefined, now: number) {
+  const today = data?.days.find((d) => d.day === "today");
+  const tomorrow = data?.days.find((d) => d.day === "tomorrow");
+  const todayLeft = pickableSlots(today?.slots ?? [], now).length > 0;
+  const tomorrowOpen = (tomorrow?.slots.length ?? 0) > 0;
+  return {
+    show: tomorrow !== undefined,
+    tomorrowOpen,
+    tomorrowNote: tomorrow && !tomorrowOpen ? (tomorrow.closedText ?? scheduleDayClosedText("tomorrow", scheduleDayStart(now) + DAY_MS)) : null,
+    first: (!todayLeft && tomorrowOpen ? "tomorrow" : "today") as ScheduleDay,
+  };
+}
+
 /**
  * Pick the time (rides/scheduled.ts), step 2 of 3 in Schedule mode (where
- * to → time → confirm). Later TODAY only, within today's service hours:
- * the join banner and "Join a car" chips, an "Arrive by" hour strip in
- * 12-hour time, wide tiles with the time big and who's going your way
- * under it, the "Bringing a friend?" stepper, then Continue to confirm.
- * Past slots and slots under 20 minutes away don't show unless there's a car
- * with a driver to join (the server marks those bookable).
+ * to → time → confirm). "When do you need to be there?": TODAY or TOMORROW
+ * (a switch; Tomorrow greyed out with a note when CampusRide isn't running
+ * then), within that day's service hours: the join banner and "Join a car"
+ * chips, an "Arrive by" hour strip in 12-hour time, wide tiles with the time
+ * big and who's going your way under it, the "Bringing a friend?" stepper,
+ * "Pickup around …", then Continue to confirm. Past slots and slots under 20
+ * minutes away don't show unless there's a car with a driver to join (the
+ * server marks those bookable).
  */
 export default function ScheduleScreen() {
   const router = useRouter();
@@ -71,6 +98,7 @@ export default function ScheduleScreen() {
   const dropoff = useMemo<TripEnd | null>(() => tripEndFromParams("dropoff", params), [params]);
   const [seats, setSeats] = useState(() => Math.min(MAX_SHARED_BOOKING_SEATS, Math.max(1, Number(params.seats) || 1)));
   const [hour, setHour] = useState<number | null>(null);
+  const [day, setDay] = useState<ScheduleDay | null>(null);
   /** The slot the rider picked (null until they have, or once it's gone). The button always names this one. */
   const [chosen, setChosen] = useState<{ arriveBy: string; carId: string | null } | null>(null);
   const [rowWidth, setRowWidth] = useState(0);
@@ -85,12 +113,14 @@ export default function ScheduleScreen() {
   });
   const data = options.data;
   const now = serverNow();
-  const slots = useMemo(() => pickableSlots(data?.days.find((d) => d.day === "today")?.slots ?? [], now), [data, now]);
+  const days = dayChoice(data, now);
+  const shownDay: ScheduleDay = day ?? days.first;
+  const slots = useMemo(() => pickableSlots(data?.days.find((d) => d.day === shownDay)?.slots ?? [], now), [data, now, shownDay]);
   const hours = useMemo(() => scheduleHours(slots, now), [slots, now]);
   const chips = useMemo(() => joinChips(slots), [slots]);
   const chosenSlot = slots.find((s) => s.arriveBy === chosen?.arriveBy) ?? null;
 
-  // First load: a car to join, else the first slot; and its hour.
+  // First load, and a new day: a car to join, else the first slot; and its hour.
   useEffect(() => {
     if (!data || chosen) return;
     const first = firstChoice(slots);
@@ -99,7 +129,14 @@ export default function ScheduleScreen() {
       setHour(scheduleHour(Date.parse(first.arriveBy)));
     } else setHour(hours[0] ?? null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data]);
+  }, [data, shownDay]);
+
+  const pickDay = (next: ScheduleDay) => {
+    if (next === shownDay) return;
+    setDay(next);
+    setChosen(null);
+    setHour(null);
+  };
 
   // The picked slot closed or went away (a refresh): nothing is picked until the rider picks again.
   useEffect(() => {
@@ -112,7 +149,10 @@ export default function ScheduleScreen() {
   const allToday = data?.days.find((d) => d.day === "today")?.slots ?? [];
   const sooner =
     data !== undefined &&
+    shownDay === "today" &&
     allToday.some((s) => !s.bookable && needsLiveRideInstead(Date.parse(s.arriveBy), now, data.settings, Boolean(s.join)) && Date.parse(s.arriveBy) > now);
+  const lead = data?.pickupLeadMinutes;
+  const pickupLine = chosenSlot && lead ? pickupAroundText(Date.parse(chosenSlot.arriveBy) - lead * 60_000) : null;
 
   const pick = (slot: ScheduleSlotView, carId: string | null = slot.join?.carId ?? null) => {
     haptics.selection();
@@ -138,13 +178,16 @@ export default function ScheduleScreen() {
         seats: String(seats),
         fare: String(fare),
         freeCancel: String(data?.settings.freeCancelMinutes ?? 30),
+        ...(lead ? { pickupLead: String(lead) } : {}),
+        ...(data?.settings.strikesToBlock ? { strikes: String(data.settings.strikesToBlock) } : {}),
+        ...(data?.settings.blockDays ? { blockDays: String(data.settings.blockDays) } : {}),
         ...(chosen?.carId && chosenSlot.join ? { carId: chosen.carId, driver: chosenSlot.join.driverFirstName } : {}),
       },
     });
   }
 
   const blocked = Boolean(data?.blockedText) || data?.enabled === false;
-  const label = chosenSlot ? `Continue · arrive by ${scheduleClock(chosenSlot.arriveBy)}` : "Choose a time";
+  const label = chosenSlot ? `Continue · arrive by ${scheduleClock(chosenSlot.arriveBy)}${shownDay === "tomorrow" ? " tomorrow" : ""}` : "Choose a time";
   const width = rowWidth > 0 ? tileWidth(rowWidth) : undefined;
 
   return (
@@ -152,10 +195,10 @@ export default function ScheduleScreen() {
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <BackButton />
         <Text variant="eyebrow" color="brand">
-          Scheduled ride · today
+          Scheduled ride
         </Text>
         <Text variant="title1" accessibilityRole="header">
-          When do you need to arrive?
+          When do you need to be there?
         </Text>
         <View style={styles.route}>
           <Ionicons name="ellipse" size={10} color={colors.green500} />
@@ -180,6 +223,25 @@ export default function ScheduleScreen() {
           </View>
         ) : (
           <>
+            {days.show ? (
+              <View style={styles.days}>
+                <SegmentedControl
+                  accessibilityLabel="Day of your ride"
+                  value={shownDay}
+                  onChange={pickDay}
+                  options={[
+                    { value: "today", label: "Today" },
+                    { value: "tomorrow", label: "Tomorrow", disabled: !days.tomorrowOpen },
+                  ]}
+                />
+                {days.tomorrowNote ? (
+                  <Text variant="caption" color="secondary">
+                    {days.tomorrowNote}
+                  </Text>
+                ) : null}
+              </View>
+            ) : null}
+
             <FadeIn style={styles.banner}>
               <View style={styles.bannerIcon}>
                 <Ionicons name="people" size={18} color={colors.green700} />
@@ -212,7 +274,7 @@ export default function ScheduleScreen() {
             </Text>
             {hours.length === 0 ? (
               <Text variant="body" color="secondary">
-                No times left today. You can still ride now.
+                {shownDay === "today" ? `No times left today. ${days.tomorrowOpen ? "Try tomorrow, or ride now." : "You can still ride now."}` : "No times left tomorrow."}
               </Text>
             ) : (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.hourRow} accessibilityRole="tablist">
@@ -279,6 +341,11 @@ export default function ScheduleScreen() {
         )}
       </ScrollView>
       <View style={styles.footer}>
+        {pickupLine ? (
+          <Text variant="caption" color="secondary" style={styles.centered}>
+            {pickupLine}
+          </Text>
+        ) : null}
         <Button label={label} onPress={next} disabled={!chosenSlot || fare === null || blocked} />
         {fare !== null ? (
           <Text variant="caption" color="tertiary" style={styles.centered}>
@@ -296,6 +363,7 @@ const styles = StyleSheet.create({
   route: { flexDirection: "row", alignItems: "center", gap: spacing[2] },
   flex: { flex: 1 },
   loading: { gap: spacing[3], marginTop: spacing[2] },
+  days: { gap: spacing[2], marginTop: spacing[2] },
   banner: { flexDirection: "row", alignItems: "center", gap: spacing[3], padding: spacing[3], borderRadius: radii.lg, backgroundColor: colors.green50, marginTop: spacing[2] },
   bannerIcon: { width: 32, height: 32, borderRadius: radii.full, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
   bannerText: { flex: 1, color: colors.green700 },

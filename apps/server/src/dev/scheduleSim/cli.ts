@@ -7,8 +7,11 @@
  * Books through the deployed STAGING server's own API as the simulator's
  * fake riders (+233099… "(test)"), so the server does the grouping and the
  * pop-ups. Staging only: the guard refuses any other database, production
- * above all. Options: --from-minutes 40 (earliest slot), --to "Balme" (the
- * drop-off place), --open-now (open CampusRide on staging first).
+ * above all. Books today AND tomorrow (2026-11-29): the same three cars on
+ * tomorrow's first slots, which drivers see under "Tomorrow" until midnight.
+ * Options: --from-minutes 40 (today's earliest slot), --to "Balme" (the
+ * drop-off place), --open-now (open CampusRide on staging first),
+ * --today-only, --tomorrow-only.
  * Clean up: npm run staging:fake-schedule:cleanup.
  */
 import { SIM_ON_STAGING } from "../requestSim/env"; // MUST stay first: loads .env.staging (with --staging) and refuses anything else.
@@ -18,7 +21,7 @@ import { dbHostFromUrl } from "../../db/dbHostGuard";
 import { signAccessToken } from "../../services/auth/tokens";
 import { ensureSimRiders } from "../sim/simAccounts";
 import { SIM_SPOTS } from "../requestSim/plan";
-import { planFakeSchedule } from "./plan";
+import { FAKE_CARS, fakeScheduleDays, planFakeDays } from "./plan";
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -59,7 +62,9 @@ async function main() {
     }
     if (pickups.length === 0) throw new Error("No pickup places found on staging.");
 
-    const riders = await ensureSimRiders(prisma, 6);
+    const days = fakeScheduleDays(process.argv);
+    const perDay = FAKE_CARS.reduce((n, c) => n + c, 0);
+    const riders = await ensureSimRiders(prisma, perDay * days.length);
     const already = await prisma.scheduledBooking.count({ where: { riderId: { in: riders.map((r) => r.id) }, status: "BOOKED" } });
     if (already > 0) throw new Error("The fake riders already have scheduled rides. Run npm run staging:fake-schedule:cleanup first.");
     const headers = (userId: string) => ({ "content-type": "application/json", authorization: `Bearer ${signAccessToken({ userId, role: "RIDER" })}` });
@@ -71,13 +76,23 @@ async function main() {
     });
     if (!optionsRes.ok) throw new Error(`The staging server refused the schedule options (${optionsRes.status}). Is the scheduled-rides branch deployed? (STAGING.md)`);
     const options = (await optionsRes.json()) as ScheduleOptions;
-    const plan = planFakeSchedule(options.days.flatMap((d) => d.slots), Date.parse(options.serverTime), fromMinutes);
-    if (plan.length === 0) throw new Error("No bookable slots far enough ahead. Try --open-now, or later in the day.");
+    const serverNow = Date.parse(options.serverTime);
+    const plan = planFakeDays(options, serverNow, days, fromMinutes);
+    for (const p of plan) {
+      if (p.cars.length > 0) continue;
+      const closed = options.days.find((d) => d.day === p.day)?.closedText;
+      console.log(
+        p.day === "today"
+          ? "  Today: no bookable times far enough ahead (try --open-now, or earlier in the day)."
+          : `  Tomorrow: nothing booked. ${closed ?? "The staging server offered no times for tomorrow (is this branch deployed?)."}`,
+      );
+    }
+    if (plan.every((p) => p.cars.length === 0)) throw new Error("Nothing to book.");
 
     let next = 0;
-    for (const [i, car] of plan.entries()) {
+    for (const [i, car] of plan.flatMap((p) => p.cars).entries()) {
       const pickup = pickups[i % pickups.length]!;
-      console.log(`\n  ${scheduleWhen(Date.parse(car.arriveBy), Date.now())}: ${car.riders} rider(s), ${pickup.name} → ${dropoff.name}`);
+      console.log(`\n  ${scheduleWhen(Date.parse(car.arriveBy), serverNow)}: ${car.riders} rider(s), ${pickup.name} → ${dropoff.name}`);
       for (let r = 0; r < car.riders; r++) {
         const rider = riders[next++]!;
         const res = await fetch(`${server}/rides/scheduled`, {
@@ -90,8 +105,11 @@ async function main() {
       }
     }
     console.log(
-      "\nWhat happens next: the 3-seat car is offered to online drivers now; the 2-seat car at 30 minutes before; the 1-seat car becomes a live request at 20 minutes before; any car no driver took by 25 minutes before becomes live requests.",
+      "\nWhat happens next: the 3-seat car is offered to online drivers now; the 2-seat car at 30 minutes before; the 1-seat car becomes a live request at 20 minutes before; any car no driver took by 25 minutes before becomes live requests. Each rider gets a heads-up 30 minutes before their pickup.",
     );
+    if (plan.some((p) => p.day === "tomorrow" && p.cars.length > 0)) {
+      console.log("Tomorrow's cars show under \"Tomorrow\" in the driver's Schedule tab and on the admin Overview. They aren't offered until midnight; then the same rules apply.");
+    }
     console.log("Clean up: npm run staging:fake-schedule:cleanup\n");
   } finally {
     await prisma.$disconnect();

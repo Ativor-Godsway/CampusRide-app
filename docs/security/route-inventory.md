@@ -246,6 +246,7 @@ See [admin-and-secrets.md](admin-and-secrets.md).
 | `GET /admin/wait-fee-settings` | Yes | ADMIN | The pickup wait fee settings (free wait seconds, fee in pesewas, no-show minutes), the defaults and the bounds. | account default |
 | `PUT /admin/wait-fee-settings` | Yes | ADMIN | Saves them for waits that start from then on. Audit-logged (`ride.wait_fee`). | account default; plus 60 changes / 15 min |
 | `GET /admin/scheduled` | Yes | ADMIN | Scheduled rides for one Accra day (`?day=YYYY-MM-DD`, default today): slots, cars (seats, status, driver's name, leave-by, why it went live), totals (bookings, seats, accepted, started, converted to live, no-shows, late cancels, strikes) and the last 14 days' counts. No phones or pins. | account default |
+| `GET /admin/scheduled/tomorrow` | Yes | ADMIN | Overview's "Tomorrow's scheduled rides": tomorrow's (Accra) bookings, seats and cars, and the cars by estimated pickup time with pickup/drop-off zone names and riders' first names. No phones or pins. | account default |
 | `GET /admin/schedule-settings` | Yes | ADMIN | The scheduled ride settings (on/off, the intro switch, slots, cutoff, grouping radius, offer thresholds and times, reminders, driver gap, free cancel, strikes), the defaults and the bounds. | account default |
 | `PUT /admin/schedule-settings` | Yes | ADMIN | Saves them all at once. Audit-logged (`schedule.settings`). | account default; plus 60 changes / 15 min |
 | `GET /admin/wait-fees` | Yes | ADMIN | Wait fees collected (pesewas, riders) and no-shows per Accra day in the period (`?from=&to=`). Counts only. | account default |
@@ -284,6 +285,7 @@ or wrong), sign-out, page view, file view and entry is in the activity log.
 | `GET /investor/supply-demand` | Yes | ADMIN, INVESTOR | Supply & demand (aggregates and zone names). | account default |
 | `GET /investor/cancellations` | Yes | ADMIN, INVESTOR | Cancellation counts and reasons, without the list of rides. | account default |
 | `GET /investor/refused-bookings` | Yes | ADMIN, INVESTOR | Refused bookings on Supply & demand: counts by reason and day, top pickup zones. Anonymous. | account default |
+| `GET /investor/scheduled-tomorrow` | Yes | ADMIN, INVESTOR | The same as `GET /admin/scheduled/tomorrow` without riders' names: counts, estimated pickup times and zone names only. Anonymous. | account default |
 | `POST /activity/page-view` | Yes | ADMIN, FINANCE, INVESTOR | Records the page the caller opened (path only, no query). | account default |
 | `GET /admin/portal-users` | Yes | ADMIN | Portal users with their full numbers, and when each last signed in. | account default |
 | `POST /admin/portal-users` | Yes | ADMIN | Creates a FINANCE or INVESTOR user with a password (≥ 10 characters). Logged. | account default; plus 60 changes / 15 min |

@@ -1,6 +1,6 @@
 /** The words pages put on numbers: verdict chips, insights, offer lines, cash status, driver status. */
 import { describe, expect, it } from "vitest";
-import { busiestLine, changeLine } from "./Overview";
+import { busiestLine, changeLine, tomorrowLine } from "./Overview";
 import { verdictChip, whenMost } from "./SupplyDemand";
 import { offerLine } from "./LiveMap";
 import { CASH_STATUS, oldestWords } from "./CashOwed";
@@ -102,5 +102,12 @@ describe("Scheduled history", () => {
       { ...z, day: "2026-11-28", bookings: 4 },
     ];
     expect(historyDays({ day: "2026-11-28", recent } as never).map((r) => r.day)).toEqual(["2026-11-26", "2026-11-25"]);
+  });
+});
+
+describe("Overview: tomorrow's scheduled rides", () => {
+  it("one line of counts", () => {
+    expect(tomorrowLine({ bookings: 4, seats: 6, cars: 3 })).toBe("4 bookings · 6 seats · 3 cars");
+    expect(tomorrowLine({ bookings: 1, seats: 1, cars: 1 })).toBe("1 booking · 1 seat · 1 car");
   });
 });

@@ -108,6 +108,8 @@ export async function bookScheduledSeat(prisma: PrismaClient, input: BookSchedul
     dropoffLabel: dropoff.label,
     dropoffPlaceId: dropoff.placeId,
     pickupNote: input.pickupNote ?? null,
+    // The booking's own clock (the 30-minute heads-up isn't sent when booked later than that).
+    createdAt: now,
   };
 
   const { booking, car, joined } = await prisma.$transaction(async (tx) => {

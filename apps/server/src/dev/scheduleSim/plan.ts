@@ -1,4 +1,4 @@
-import type { ScheduleSlotView } from "@rida/shared";
+import type { ScheduleDay, ScheduleOptions, ScheduleSlotView } from "@rida/shared";
 
 /**
  * What `npm run staging:fake-schedule` books (pure, so it can be tested):
@@ -28,4 +28,24 @@ export function planFakeSchedule(slots: readonly ScheduleSlotView[], now: number
     earliest = at + gapMinutes * 60_000;
   }
   return out;
+}
+
+/** Which days to book: both by default, or one (`--today-only`, `--tomorrow-only`). */
+export function fakeScheduleDays(argv: readonly string[]): ScheduleDay[] {
+  if (argv.includes("--today-only")) return ["today"];
+  if (argv.includes("--tomorrow-only")) return ["tomorrow"];
+  return ["today", "tomorrow"];
+}
+
+/** The cars for each day asked for (today from `fromMinutes` on; tomorrow from its first slot). */
+export function planFakeDays(
+  options: Pick<ScheduleOptions, "days">,
+  now: number,
+  days: readonly ScheduleDay[],
+  fromMinutes = 40,
+): Array<{ day: ScheduleDay; cars: FakeCarPlan[] }> {
+  return days.map((day) => {
+    const slots = options.days.find((d) => d.day === day)?.slots ?? [];
+    return { day, cars: planFakeSchedule(slots, now, day === "today" ? fromMinutes : 0) };
+  });
 }

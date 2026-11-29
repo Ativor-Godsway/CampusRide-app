@@ -1,5 +1,5 @@
-import { getKpis, type Kpis, type Overview } from "../api";
-import { useToken } from "../auth";
+import { getKpis, getScheduledTomorrow, type Kpis, type Overview, type ScheduledTomorrow } from "../api";
+import { useAuth, useToken } from "../auth";
 import { StatTile } from "../components/StatTile";
 import { Collapsible } from "../components/Collapsible";
 import { Loaded } from "../components/States";
@@ -11,7 +11,7 @@ import { busiest } from "../charts/math";
 import { cedis, count } from "../lib/money";
 import { periodLabel, periodQuery } from "../lib/period";
 import { Link } from "../lib/router";
-import { hourLabel, shortDay } from "../lib/time";
+import { clock, hourLabel, shortDay } from "../lib/time";
 import { usePagePeriod } from "../lib/usePeriod";
 import { usePolled } from "../lib/usePolled";
 import { useInvestorView } from "../lib/useInvestorView";
@@ -60,6 +60,61 @@ export function seconds(v: number | null): string {
 /** "Mon 23". */
 function dayTick(day: string): string {
   return shortDay(`${day}T00:00:00Z`).replace(/ [A-Z][a-z]{2}$/, "");
+}
+
+/** "4 bookings · 6 seats · 3 cars". */
+export function tomorrowLine(t: Pick<ScheduledTomorrow, "bookings" | "seats" | "cars">): string {
+  const n = (v: number, one: string, many: string) => `${count(v)} ${v === 1 ? one : many}`;
+  return `${n(t.bookings, "booking", "bookings")} · ${n(t.seats, "seat", "seats")} · ${n(t.cars, "car", "cars")}`;
+}
+
+/**
+ * Tomorrow's scheduled rides, to plan how many drivers to put on: the
+ * count, and each car (one driver's trip) by estimated pickup time with its
+ * zones. Riders' first names for admins only; the investor's answer has none.
+ */
+function TomorrowScheduled({ t, showNames }: { t: ScheduledTomorrow; showNames: boolean }) {
+  return (
+    <Section title="Tomorrow's scheduled rides" actions={<span className="muted small">{shortDay(`${t.day}T00:00:00Z`)}</span>}>
+      <p className="card-sub">
+        <strong>{tomorrowLine(t)}</strong>. Each car is one driver&apos;s trip. Cars open to drivers on the day.
+      </p>
+      {t.rows.length === 0 ? (
+        <p className="muted">Nothing booked for tomorrow yet.</p>
+      ) : (
+        <div className="table-scroll">
+          <table className="mini-table">
+            <thead>
+              <tr>
+                <th>Pickup around</th>
+                <th>Arrive by</th>
+                <th>From</th>
+                <th>To</th>
+                <th>Seats</th>
+                {showNames ? <th>Riders</th> : null}
+              </tr>
+            </thead>
+            <tbody>
+              {t.rows.map((r) => (
+                <tr key={r.carId}>
+                  <td>{clock(r.pickupAround)}</td>
+                  <td>{clock(r.arriveBy)}</td>
+                  <td>{r.pickupZone}</td>
+                  <td>{r.dropoffZone}</td>
+                  <td>
+                    {r.seats}
+                    {r.accepted ? <span className="muted small"> · driver set</span> : null}
+                  </td>
+                  {showNames ? <td>{(r.riderFirstNames ?? []).join(", ")}</td> : null}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {t.more > 0 ? <p className="muted small">and {t.more} more {t.more === 1 ? "car" : "cars"}{showNames ? <> · <Link to="/scheduled">Open Scheduled</Link></> : null}</p> : null}
+    </Section>
+  );
 }
 
 function Funnel({ k }: { k: Kpis }) {
@@ -210,6 +265,8 @@ export function OverviewPage() {
   const [period, setPeriod] = usePagePeriod("overview", "since-launch");
   const query = periodQuery(period);
   const kpis = usePolled(() => getKpis(token, query), query, undefined, "Loading the KPIs");
+  const tomorrow = usePolled(() => getScheduledTomorrow(token), "scheduled-tomorrow", undefined, "Loading tomorrow's scheduled rides");
+  const admin = useAuth().session?.user.role === "ADMIN";
 
   return (
     <Page
@@ -243,6 +300,9 @@ export function OverviewPage() {
           ) : null}
         </div>
       ) : null}
+      <Loaded {...tomorrow} onRetry={tomorrow.refresh} what="Loading tomorrow's scheduled rides…">
+        {(t) => <TomorrowScheduled t={t} showNames={admin && !investor.on} />}
+      </Loaded>
       <Loaded {...kpis} onRetry={kpis.refresh} what="Working out the KPIs…">
         {(k) => <KpiBody k={k} />}
       </Loaded>

@@ -57,8 +57,11 @@ export function lockedTotal(bookings: ReadonlyArray<{ lockedFare: number }>): nu
   return bookings.reduce((sum, b) => sum + b.lockedFare, 0);
 }
 
+/** The parts of a booking that say where it goes (a booking, or a trip not yet booked). */
+export type TripEnds = Pick<ScheduledBooking, "pickupZoneId" | "pickupLat" | "pickupLng" | "dropoffZoneId" | "dropoffLat" | "dropoffLng" | "seats">;
+
 /** A booking as the grouping rules see it. */
-export function groupable(b: Pick<ScheduledBooking, "pickupZoneId" | "pickupLat" | "pickupLng" | "dropoffZoneId" | "dropoffLat" | "dropoffLng" | "seats">): GroupableBooking {
+export function groupable(b: TripEnds): GroupableBooking {
   return {
     pickup: { zoneId: b.pickupZoneId, latitude: b.pickupLat, longitude: b.pickupLng },
     dropoff: { zoneId: b.dropoffZoneId, latitude: b.dropoffLat, longitude: b.dropoffLng },
@@ -72,14 +75,14 @@ export async function zoneNeighbours(prisma: PrismaClient): Promise<AreNeighbour
 }
 
 /** A car's bookings in stop order (@rida/shared planStops): pickups, and drop-offs; as booked when points are missing. */
-export function stopOrder<T extends ScheduledBooking>(bookings: readonly T[]): { pickups: T[]; dropoffs: T[]; meters: number | null } {
+export function stopOrder<T extends TripEnds>(bookings: readonly T[]): { pickups: T[]; dropoffs: T[]; meters: number | null } {
   const plan = planStops(bookings.map(groupable));
   if (!plan) return { pickups: [...bookings], dropoffs: [...bookings], meters: null };
   return { pickups: plan.pickupOrder.map((i) => bookings[i]!), dropoffs: plan.dropoffOrder.map((i) => bookings[i]!), meters: plan.meters };
 }
 
 /** Minutes for the car's whole route in stop order (pins; else the longest trip by zone centres). */
-export async function tripMinutesFor(prisma: PrismaClient, bookings: readonly ScheduledBooking[]): Promise<number> {
+export async function tripMinutesFor(prisma: PrismaClient, bookings: readonly TripEnds[]): Promise<number> {
   const ordered = stopOrder(bookings);
   if (ordered.meters !== null && bookings.length > 0) return Math.max(1, Math.round(drivingMinutes(ordered.meters)));
   const zones = await getZoneMap(prisma);
@@ -101,6 +104,22 @@ export async function tripMinutesFor(prisma: PrismaClient, bookings: readonly Sc
 export async function leaveByForCar(prisma: PrismaClient, arriveBy: Date, bookings: readonly ScheduledBooking[], now: Date): Promise<Date> {
   const trip = await tripMinutesFor(prisma, bookings);
   return new Date(leaveByFor(arriveBy.getTime(), trip, bookings.length, scheduleSettings(), now.getTime()));
+}
+
+/**
+ * The estimated pickup (start of the pickup window) for a car's bookings:
+ * the driver's leave-by once one accepted, else the leave-by these bookings
+ * would get (@rida/shared leaveByFor). What the 30-minute heads-up, the
+ * rider's "Pickup around" and the admin's tomorrow list use.
+ */
+export async function estimatedPickupAt(
+  prisma: PrismaClient,
+  car: Pick<ScheduledCar, "arriveBy" | "leaveBy" | "status">,
+  bookings: readonly TripEnds[],
+): Promise<Date> {
+  if (car.status === "ACCEPTED" && car.leaveBy) return car.leaveBy;
+  const trip = await tripMinutesFor(prisma, bookings);
+  return new Date(leaveByFor(car.arriveBy.getTime(), trip, Math.max(1, bookings.length), scheduleSettings()));
 }
 
 type Db = PrismaClient | Prisma.TransactionClient;

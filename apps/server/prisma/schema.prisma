@@ -1453,6 +1453,8 @@ model ScheduledBooking {
   lateCancel      Boolean                @default(false)
   /// The "be ready" reminder push, and the rider's "I'm coming".
   remindedAt      DateTime?
+  /// The 30-minute "Your CampusRide is coming at …" heads-up (sent once, never reset).
+  pickupRemindedAt DateTime?
   comingAt        DateTime?
   /// The trip (STARTED) or live request (LIVE) it became, and its seat on the trip.
   rideId          String?

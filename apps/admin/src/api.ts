@@ -1556,6 +1556,29 @@ export interface Kpis {
 
 export const getKpis = (token: string, period: string) => get<Kpis>(token, `${analyticsBase}/kpis?${period}`);
 
+/** Overview's "Tomorrow's scheduled rides" (rider first names only on the admin route). */
+export interface ScheduledTomorrow {
+  day: string;
+  bookings: number;
+  seats: number;
+  cars: number;
+  rows: Array<{
+    carId: string;
+    pickupAround: string;
+    arriveBy: string;
+    pickupZone: string;
+    dropoffZone: string;
+    seats: number;
+    bookings: number;
+    accepted: boolean;
+    riderFirstNames?: string[];
+  }>;
+  more: number;
+}
+
+export const getScheduledTomorrow = (token: string) =>
+  get<ScheduledTomorrow>(token, analyticsBase === "/investor" ? "/investor/scheduled-tomorrow" : "/admin/scheduled/tomorrow");
+
 export interface CommissionTerms {
   terms: { rateBps: number; waived: boolean; waivedFromDay: string | null; updatedAt: string | null; updatedBy: { id: string; name: string } | null };
   bounds: { min: number; max: number };

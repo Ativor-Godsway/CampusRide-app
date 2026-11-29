@@ -47,6 +47,18 @@ import {
   scheduleHours,
   shouldShowScheduleIntro,
   slotsInHour,
+  driverScheduleDays,
+  freeCancelText,
+  freeCancelUntil,
+  offersOpenFrom,
+  pickupAroundText,
+  pickupLeadMinutes,
+  pickupReminderStep,
+  pickupReminderText,
+  scheduleDayClosedText,
+  strikeRuleText,
+  SCHEDULE_DAYS,
+  type DriverScheduledCarView,
 } from "./scheduled";
 import { DEFAULT_SERVICE_SETTINGS, type ServiceSettings } from "../service/serviceHours";
 import { DEFAULT_FARE_PRICES, sharedFare } from "../pricing/farTrips";
@@ -76,13 +88,15 @@ describe("slots", () => {
     expect(slotProblem(at(9, 30), DEFAULT_SERVICE_SETTINGS, S, at(9, 10, DAY0) + 1)).toMatch(/has closed/);
   });
 
-  it("today only, on the slot grid, while open (the closing time is the last arrive-by)", () => {
+  it("today or tomorrow, on the slot grid, while open (the closing time is the last arrive-by)", () => {
     const now = at(7);
     expect(slotProblem(at(9), DEFAULT_SERVICE_SETTINGS, S, now)).toBeNull();
     expect(slotProblem(at(17), DEFAULT_SERVICE_SETTINGS, S, now)).toBeNull();
     expect(slotProblem(at(17, 10), DEFAULT_SERVICE_SETTINGS, S, now)).toMatch(/isn't open/);
     expect(slotProblem(at(7, 50), DEFAULT_SERVICE_SETTINGS, S, now)).toMatch(/isn't open/);
-    expect(slotProblem(at(9, 0, DAY0 + DAY), DEFAULT_SERVICE_SETTINGS, S, now)).toMatch(/later today/);
+    expect(slotProblem(at(9, 0, DAY0 + DAY), DEFAULT_SERVICE_SETTINGS, S, now)).toBeNull();
+    expect(slotProblem(at(9, 0, DAY0 + 2 * DAY), DEFAULT_SERVICE_SETTINGS, S, now)).toMatch(/today or tomorrow/);
+    expect(slotProblem(at(9, 0, DAY0 - DAY), DEFAULT_SERVICE_SETTINGS, S, now)).toMatch(/today or tomorrow/);
     expect(slotProblem(at(9, 5), DEFAULT_SERVICE_SETTINGS, S, now)).toMatch(/times shown/);
     expect(slotProblem(at(18), DEFAULT_SERVICE_SETTINGS, S, now)).toMatch(/isn't open/);
     expect(slotProblem(at(9), DEFAULT_SERVICE_SETTINGS, { ...S, enabled: false }, now)).toMatch(/isn't available/);
@@ -97,12 +111,56 @@ describe("slots", () => {
     // DAY0 + 1 is the closed Saturday: nothing to schedule that day.
     expect(scheduleSlots(closedSunday, S, at(7, 0, DAY0 + DAY)).today).toHaveLength(0);
     expect(scheduleSlots(closedSunday, S, at(7)).today).toHaveLength(55);
+    // Seen from Friday, tomorrow (Saturday) has no times, and booking one is refused.
+    expect(scheduleSlots(closedSunday, S, at(7)).tomorrow).toHaveLength(0);
+    expect(slotProblem(at(9, 0, DAY0 + DAY), closedSunday, S, at(7))).toMatch(/isn't open/);
+    expect(scheduleDayClosedText("tomorrow", DAY0 + DAY)).toBe("We're not running tomorrow (Saturday), so there are no times to book.");
     // Admin hours 09:00–13:00: 9 AM to 1 PM, nothing outside.
     const short: ServiceSettings = { ...DEFAULT_SERVICE_SETTINGS, weekly: DEFAULT_SERVICE_SETTINGS.weekly.map(() => ({ open: "09:00", close: "13:00" })) };
     const t = scheduleSlots(short, S, at(7)).today;
     expect([scheduleClock(t[0]!.arriveBy), scheduleClock(t[t.length - 1]!.arriveBy)]).toEqual(["9:00 AM", "1:00 PM"]);
     const openNow: ServiceSettings = { ...DEFAULT_SERVICE_SETTINGS, override: { mode: "OPEN", until: null } };
     expect(slotsForDay(DAY0, openNow, S, at(0))).toHaveLength(144);
+  });
+
+  it("tomorrow: tomorrow's own service hours, every slot bookable, and an override closure in force then", () => {
+    const fromFriday = scheduleSlots(DEFAULT_SERVICE_SETTINGS, S, at(18));
+    expect(fromFriday.today.every((x) => !x.bookable)).toBe(true);
+    expect(fromFriday.tomorrow).toHaveLength(55);
+    expect(fromFriday.tomorrow.every((x) => x.bookable)).toBe(true);
+    expect(scheduleClock(fromFriday.tomorrow[0]!.arriveBy)).toBe("8:00 AM");
+    // Inside / outside tomorrow's hours.
+    expect(slotProblem(at(8, 0, DAY0 + DAY), DEFAULT_SERVICE_SETTINGS, S, at(18))).toBeNull();
+    expect(slotProblem(at(7, 50, DAY0 + DAY), DEFAULT_SERVICE_SETTINGS, S, at(18))).toMatch(/isn't open/);
+    expect(slotProblem(at(17, 10, DAY0 + DAY), DEFAULT_SERVICE_SETTINGS, S, at(18))).toMatch(/isn't open/);
+    // Tomorrow's own hours: Saturday 10:00–14:00.
+    const shortSaturday: ServiceSettings = { ...DEFAULT_SERVICE_SETTINGS, weekly: DEFAULT_SERVICE_SETTINGS.weekly.map((d, i) => (i === 6 ? { open: "10:00", close: "14:00" } : d)) };
+    expect(slotProblem(at(9, 0, DAY0 + DAY), shortSaturday, S, at(18))).toMatch(/isn't open/);
+    expect(scheduleSlots(shortSaturday, S, at(18)).tomorrow).toHaveLength(25);
+    // "Close now" with no opening ahead closes tomorrow too.
+    const closedForGood: ServiceSettings = { ...DEFAULT_SERVICE_SETTINGS, override: { mode: "CLOSED", until: null } };
+    expect(scheduleSlots(closedForGood, S, at(7)).tomorrow).toHaveLength(0);
+    // "Close now" today ends at tomorrow's opening: tomorrow is unaffected.
+    const closedToday: ServiceSettings = { ...DEFAULT_SERVICE_SETTINGS, override: { mode: "CLOSED", until: new Date(at(8, 0, DAY0 + DAY)) } };
+    expect(scheduleSlots(closedToday, S, at(10)).today).toHaveLength(0);
+    expect(scheduleSlots(closedToday, S, at(10)).tomorrow).toHaveLength(55);
+    expect(SCHEDULE_DAYS).toEqual(["today", "tomorrow"]);
+  });
+
+  it("the day boundary is midnight Accra time (= UTC)", () => {
+    const lastSecond = at(0, 0, DAY0 + DAY) - 1000; // Friday 23:59:59
+    const midnight = at(0, 0, DAY0 + DAY); // Saturday 00:00
+    // Late Friday: Saturday is tomorrow, Sunday is too far.
+    expect(scheduleDayOf(at(9, 0, DAY0 + DAY), lastSecond)).toBe("tomorrow");
+    expect(slotProblem(at(9, 0, DAY0 + DAY), DEFAULT_SERVICE_SETTINGS, S, lastSecond)).toBeNull();
+    expect(slotProblem(at(9, 0, DAY0 + 2 * DAY), DEFAULT_SERVICE_SETTINGS, S, lastSecond)).toMatch(/today or tomorrow/);
+    // At midnight Saturday is today, and Sunday becomes tomorrow.
+    expect(scheduleDayOf(at(9, 0, DAY0 + DAY), midnight)).toBe("today");
+    expect(slotProblem(at(9, 0, DAY0 + 2 * DAY), DEFAULT_SERVICE_SETTINGS, S, midnight)).toBeNull();
+    expect(slotProblem(at(9, 0, DAY0 + 3 * DAY), DEFAULT_SERVICE_SETTINGS, S, midnight)).toMatch(/today or tomorrow/);
+    expect(scheduleSlots(DEFAULT_SERVICE_SETTINGS, S, lastSecond).tomorrow[0]!.arriveBy).toBe(at(8, 0, DAY0 + DAY));
+    expect(scheduleSlots(DEFAULT_SERVICE_SETTINGS, S, midnight).today[0]!.arriveBy).toBe(at(8, 0, DAY0 + DAY));
+    expect(scheduleSlots(DEFAULT_SERVICE_SETTINGS, S, midnight).tomorrow[0]!.arriveBy).toBe(at(8, 0, DAY0 + 2 * DAY));
   });
 
   it("day words", () => {
@@ -161,11 +219,25 @@ describe("dispatch of a car no driver has", () => {
   const act = (seats: number, minutesBefore: number, offered = false) =>
     openCarAction({ seats, offered }, arriveBy, arriveBy - minutesBefore * MIN, S);
 
-  it("3+ seats: offered at once", () => {
-    expect(act(3, 600)).toEqual({ action: "OFFER" });
+  it("3+ seats: offered at once (on its own day)", () => {
+    expect(act(3, 9 * 60)).toEqual({ action: "OFFER" });
     expect(act(4, 120)).toEqual({ action: "OFFER" });
     expect(act(3, 120, true)).toEqual({ action: "WAIT" });
-    expect(offerOpensAt(3, arriveBy, S)).toBe(Number.NEGATIVE_INFINITY);
+    expect(offerOpensAt(3, arriveBy, S)).toBe(DAY0);
+  });
+
+  it("a car for tomorrow waits until its day, then follows the same rules", () => {
+    // Booked Friday 18:00 for Saturday 9:30: drivers see it for planning only.
+    const sat = at(9, 30, DAY0 + DAY);
+    expect(openCarAction({ seats: 3, offered: false }, sat, at(18), S)).toEqual({ action: "WAIT" });
+    expect(openCarAction({ seats: 3, offered: false }, sat, at(0, 0, DAY0 + DAY) - 1, S)).toEqual({ action: "WAIT" });
+    expect(openCarAction({ seats: 3, offered: false }, sat, at(0, 0, DAY0 + DAY), S)).toEqual({ action: "OFFER" });
+    expect(openCarAction({ seats: 2, offered: false }, sat, at(6, 0, DAY0 + DAY), S)).toEqual({ action: "WAIT" });
+    expect(openCarAction({ seats: 2, offered: false }, sat, sat - 30 * MIN, S)).toEqual({ action: "OFFER" });
+    expect(openCarAction({ seats: 1, offered: false }, sat, sat - 20 * MIN, S)).toEqual({ action: "TO_LIVE", reason: "ONE_SEAT" });
+    expect(offersOpenFrom(sat, S)).toBe(DAY0 + DAY);
+    // A slot just after midnight can still be offered 30 minutes before.
+    expect(offersOpenFrom(at(0, 10, DAY0 + DAY), S)).toBe(at(23, 40));
   });
 
   it("exactly 2 seats: offered 30 minutes before", () => {
@@ -189,6 +261,75 @@ describe("dispatch of a car no driver has", () => {
 
   it("empty: cancelled", () => {
     expect(act(0, 60)).toEqual({ action: "CANCEL" });
+  });
+});
+
+describe("the 30-minute pickup heads-up", () => {
+  const pickup = at(8, 38);
+  it("goes 30 minutes before the estimated pickup, unless booked later than that or pickup has passed", () => {
+    expect(pickupReminderStep(pickup, at(6), at(8, 7))).toBe("wait");
+    expect(pickupReminderStep(pickup, at(6), at(8, 8))).toBe("send");
+    expect(pickupReminderStep(pickup, at(6), at(8, 37))).toBe("send");
+    expect(pickupReminderStep(pickup, at(6), at(8, 38))).toBe("skip");
+    // Booked at 8:15, 23 minutes before pickup: never sent.
+    expect(pickupReminderStep(pickup, at(8, 15), at(8, 16))).toBe("skip");
+    // Booked exactly 30 minutes before: sent.
+    expect(pickupReminderStep(pickup, at(8, 8), at(8, 8))).toBe("send");
+  });
+
+  it("says when, in the owner's words", () => {
+    expect(pickupReminderText(pickup).body).toBe("Your CampusRide is coming at 8:38 AM. Be ready at your pickup \u{1F44D}");
+    expect(pickupAroundText(pickup)).toBe("Pickup around 8:38 AM. We'll remind you 30 min before.");
+    expect(pickupLeadMinutes(8, S)).toBe(16);
+  });
+});
+
+describe("the cancel rule in words (unchanged: free until 30 minutes before arrive-by)", () => {
+  it("free until, today or tomorrow, then strikes", () => {
+    expect(freeCancelText(freeCancelUntil(at(9, 20), S), at(7))).toBe("Free to cancel until 8:50 AM");
+    expect(freeCancelText(freeCancelUntil(at(9, 20, DAY0 + DAY), S), at(18))).toBe("Free to cancel until 8:50 AM tomorrow");
+    expect(strikeRuleText(S)).toBe("After that, cancelling or missing your pickup counts as a strike. 2 strikes pause scheduling for 7 days.");
+    // A tomorrow booking follows the same rule.
+    const tomorrow = at(9, 20, DAY0 + DAY);
+    expect(cancelIsFree(tomorrow, tomorrow - 30 * MIN, S)).toBe(true);
+    expect(cancelIsFree(tomorrow, tomorrow - 29 * MIN, S)).toBe(false);
+  });
+});
+
+describe("the driver's Schedule tab by day", () => {
+  const car = (carId: string, arriveBy: number, mine = false): DriverScheduledCarView => ({
+    carId,
+    arriveBy: new Date(arriveBy).toISOString(),
+    leaveBy: null,
+    status: mine ? "ACCEPTED" : "OPEN",
+    seats: 2,
+    carSeats: 4,
+    farePesewas: 1400,
+    driverSharePesewas: 1190,
+    pickupArea: "Balme",
+    dropoffArea: "JQB",
+    label: "",
+    mine,
+    canAccept: false,
+    note: null,
+    riders: [],
+    dropoffOrder: [],
+    route: null,
+    rideId: null,
+  });
+  it("today's trips and open cars under Today; tomorrow's under Tomorrow, by time", () => {
+    const days = driverScheduleDays({
+      online: true,
+      mine: [car("m1", at(15), true)],
+      open: [car("o1", at(16))],
+      tomorrow: [car("t2", at(11, 0, DAY0 + DAY)), car("t1", at(9, 0, DAY0 + DAY))],
+      serverTime: new Date(at(12)).toISOString(),
+    });
+    expect(days.today.mine.map((c) => c.carId)).toEqual(["m1"]);
+    expect(days.today.open.map((c) => c.carId)).toEqual(["o1"]);
+    expect(days.tomorrow.map((c) => c.carId)).toEqual(["t1", "t2"]);
+    // An older server sends no tomorrow list.
+    expect(driverScheduleDays({ online: true, mine: [], open: [], serverTime: new Date(at(12)).toISOString() }).tomorrow).toEqual([]);
   });
 });
 
@@ -334,6 +475,7 @@ describe("the intro", () => {
     expect(shouldShowScheduleIntro({ ...base, firstShownAt: at(9) - 4 * DAY })).toBe(true);
     expect(shouldShowScheduleIntro({ ...base, firstShownAt: at(9) - 5 * DAY })).toBe(false);
     expect(SCHEDULE_INTRO_STEPS.map((s) => s.title)).toEqual(["Schedule ahead", "Join a car going your way", "Picked up on time"]);
+    expect(SCHEDULE_INTRO_STEPS[0].body).toMatch(/today or tomorrow/);
   });
 });
 

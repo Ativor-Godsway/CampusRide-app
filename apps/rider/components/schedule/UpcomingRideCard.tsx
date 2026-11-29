@@ -5,6 +5,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   SCHEDULED_STATE_LABELS,
   carWords,
+  freeCancelText,
+  pickupAroundText,
   pickupWindowLabel,
   scheduleClock,
   scheduleWhen,
@@ -146,11 +148,25 @@ export function UpcomingRideCard({ booking, onTrack }: { booking: ScheduledBooki
             {`Be ready ${pickupWindowLabel({ start: Date.parse(booking.pickupWindow.start), end: Date.parse(booking.pickupWindow.end) })} at ${booking.pickupLabel}`}
           </Text>
         </View>
+      ) : booking.pickupAround && booking.status === "BOOKED" ? (
+        <View style={styles.row}>
+          <Ionicons name="time-outline" size={18} color={colors.ink2} />
+          <Text variant="subhead" style={styles.flex}>
+            {pickupAroundText(Date.parse(booking.pickupAround))}
+          </Text>
+        </View>
       ) : (
         <Text variant="caption" color="tertiary">
           We confirm your driver as the car fills, and remind you before pickup.
         </Text>
       )}
+      {booking.status === "BOOKED" ? (
+        <Text variant="caption" color="tertiary">
+          {now <= Date.parse(booking.freeCancelUntil)
+            ? `${freeCancelText(Date.parse(booking.freeCancelUntil), now)}.`
+            : "It's close to your ride: cancelling now counts as a strike."}
+        </Text>
+      ) : null}
 
       <View style={styles.actions}>
         {state === "DRIVER_ON_THE_WAY" && onTrack ? (
