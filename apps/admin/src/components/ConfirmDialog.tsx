@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
+/** Marks a confirm box's own form, so ConfirmSubmit never holds it (its answer, not a change to save). */
+export const CONFIRM_DIALOG_FORM = "data-confirm-dialog";
+
 /**
  * A confirm box (a real <dialog>-like modal). With `reasonLabel` it asks for
  * a reason first and won't confirm without one. `danger` makes the confirm
@@ -46,6 +49,7 @@ export function ConfirmDialog({
         <h2 id="confirm-title">{title}</h2>
         {children ? <div className="modal-text">{children}</div> : null}
         <form
+          {...{ [CONFIRM_DIALOG_FORM]: "" }}
           onSubmit={(e) => {
             e.preventDefault();
             if (needsReason && !reason.trim()) return;

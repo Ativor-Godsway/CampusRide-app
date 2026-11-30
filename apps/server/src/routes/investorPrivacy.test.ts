@@ -68,7 +68,10 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  if (scheduledCarId) await prisma.scheduledCar.deleteMany({ where: { id: scheduledCarId } });
+  if (scheduledCarId) {
+    await prisma.scheduledRideEvent.deleteMany({ where: { carId: scheduledCarId } });
+    await prisma.scheduledCar.deleteMany({ where: { id: scheduledCarId } });
+  }
   await prisma.rating.deleteMany({ where: { rideId: { in: rideIds } } });
   await prisma.ride.deleteMany({ where: { id: { in: rideIds } } });
   await prisma.driver.deleteMany({ where: { userId: { in: userIds } } });
@@ -133,6 +136,29 @@ describe("investor answers carry no personal data", () => {
     // The same driver, the same code.
     expect(mine.find((r) => r.status === "picked_up")!.driver).toBe(done.driver);
     expect(Object.keys(done).sort()).toEqual(["booking", "driver", "dropoff", "fareFinal", "farePesewas", "pickup", "ref", "requestedAt", "seats", "status", "statusLabel", "times", "type"]);
+  });
+
+  it("the Scheduled page and a car's timeline: riders as Rider 1, no names, phones, notes or ids", async () => {
+    const tomorrow = new Date(Date.parse(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`) + 24 * 60 * 60_000).toISOString().slice(0, 10);
+    // A reason and a personal note on a second, cancelled booking.
+    const second = await prisma.scheduledBooking.create({
+      data: { carId: scheduledCarId!, riderId: userIds[0]!, arriveBy: (await prisma.scheduledCar.findUniqueOrThrow({ where: { id: scheduledCarId! } })).arriveBy, seats: 1, lockedFare: 700, pickupZoneId: (await getTestZones()).pickup.id, dropoffZoneId: (await getTestZones()).dropoff.id, status: "CANCELLED", cancelReason: "OTHER", cancelNote: "my boyfriend Yaw came", cancelledAt: new Date() },
+    });
+    await prisma.scheduledRideEvent.create({ data: { carId: scheduledCarId!, bookingId: second.id, kind: "RIDER_CANCELLED", detail: "free OTHER" } });
+    await prisma.scheduledRideEvent.create({ data: { carId: scheduledCarId!, kind: "DRIVER_CANCELLED", detail: userIds[1]! } });
+    for (const url of [`/investor/scheduled?day=${tomorrow}`, `/investor/scheduled/cars/${scheduledCarId}`]) {
+      const body = await investorGet(url);
+      for (const needle of forbidden()) expect(body.includes(needle), `${url} contains "${needle}"`).toBe(false);
+      expect(PERSONAL_KEYS.test(body), `${url} has a personal field`).toBe(false);
+      expect(body).toContain("Rider 1");
+      expect(body.includes("cancelNote"), `${url} has the note`).toBe(false);
+    }
+    const day = JSON.parse(await investorGet(`/investor/scheduled?day=${tomorrow}`)) as { cars: Array<{ id: string; bookings: Array<Record<string, unknown>> }> };
+    const car = day.cars.find((c) => c.id === scheduledCarId)!;
+    expect(car.bookings.map((b) => b.riderLabel)).toEqual(["Rider 1", "Rider 2"]);
+    expect(car.bookings.every((b) => !("rider" in b))).toBe(true);
+    const detail = JSON.parse(await investorGet(`/investor/scheduled/cars/${scheduledCarId}`)) as { timeline: Array<{ what: string }> };
+    expect(detail.timeline.map((t) => t.what)).toEqual(expect.arrayContaining(["Rider 2 cancelled: Other (free)", "The driver gave the car back"]));
   });
 
   it("tomorrow's scheduled rides: counts, times and zones, no names", async () => {

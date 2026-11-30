@@ -47,6 +47,7 @@ export type SiteRole = "ADMIN" | "FINANCE" | "INVESTOR";
 export const INVESTOR_NAV: NavItem[] = [
   { path: "/", label: "Overview", icon: "overview", tab: true },
   { path: "/requests", label: "Requests", icon: "list", tab: true, group: "Activity" },
+  { path: "/scheduled", label: "Scheduled", icon: "clock", group: "Activity" },
   { path: "/supply", label: "Supply & demand", icon: "chart", tab: true, group: "Analytics" },
   { path: "/cancellations", label: "Cancellations", icon: "cancel", group: "Analytics" },
   { path: "/finance", label: "Finance", icon: "cash", tab: true, group: "Money" },

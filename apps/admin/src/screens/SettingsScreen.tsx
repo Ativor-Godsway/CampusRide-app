@@ -22,6 +22,7 @@ import {
 } from "../api";
 import { useToken } from "../auth";
 import { dayAndTime, shortDay } from "../lib/time";
+import { timeInputValue } from "../lib/clockInput";
 
 const MODES: { mode: LaunchMode; title: string; detail: string }[] = [
   { mode: "OFF", title: "Off", detail: "Normal: everyone can ride. No countdown anywhere." },
@@ -94,7 +95,8 @@ export function SettingsScreen() {
 
   function save(event: React.FormEvent) {
     event.preventDefault();
-    const launchAt = mode === "COUNTDOWN" && date && time ? `${date}T${time}:00.000Z` : null;
+    const clock = timeInputValue(time);
+    const launchAt = mode === "COUNTDOWN" && date && clock ? `${date}T${clock}:00.000Z` : null;
     if (mode === "COUNTDOWN" && !launchAt) {
       setError("Choose the launch date and time.");
       return;

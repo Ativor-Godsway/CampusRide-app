@@ -28,6 +28,7 @@ import { acceptScheduledCar, driverCancelScheduledCar } from "../services/schedu
 import { driverSchedule, riderBookingView, riderUpcomingBooking, scheduleOptionsFor } from "../services/scheduled/views";
 import { readScheduleSettingsRow, saveScheduleSettings } from "../services/scheduled/settings";
 import { scheduledDayForAdmin, scheduledTomorrow } from "../services/scheduled/admin";
+import { scheduledCarDetail, scheduledCarsForDay } from "../services/scheduled/adminDetail";
 
 /**
  * Scheduled Shared rides (2026-11-27): the rider's schedule screen, booking,
@@ -70,6 +71,7 @@ const SCHEMAS = {
   driverCancel: { params: idParams, body: empty },
   adminDay: { querystring: object({ day: text(10) }) },
   adminTomorrow: noInput,
+  adminCar: { params: idParams, querystring: empty },
   adminSettings: noInput,
   saveSettings: { body: settingsBody },
 };
@@ -248,7 +250,17 @@ export function registerScheduledRoutes(app: FastifyInstance, prisma: PrismaClie
     if (!(await requireAdmin(request, reply))) return;
     const { day } = (request.query ?? {}) as { day?: string };
     if (day !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(day)) return reply.code(400).send({ error: "day must be YYYY-MM-DD" });
-    return reply.send(await scheduledDayForAdmin(prisma, day ?? null));
+    const { from, ...body } = await scheduledDayForAdmin(prisma, day ?? null);
+    // Each car with its riders (names and phones: admins only), for the Scheduled page.
+    return reply.header("cache-control", "no-store").send({ ...body, cars: await scheduledCarsForDay(prisma, from, { people: true }) });
+  });
+
+  /** One scheduled car in full: its riders, driver, and a timeline of everything that happened. */
+  app.get("/admin/scheduled/cars/:id", { ...gate, schema: SCHEMAS.adminCar }, async (request, reply) => {
+    if (!(await requireAdmin(request, reply))) return;
+    const detail = await scheduledCarDetail(prisma, (request.params as { id: string }).id, { people: true });
+    if (!detail) return reply.code(404).send({ error: "Scheduled car not found." });
+    return reply.header("cache-control", "no-store").send(detail);
   });
 
   /** Overview's "Tomorrow's scheduled rides": counts and cars by pickup time and zone, with riders' first names. */

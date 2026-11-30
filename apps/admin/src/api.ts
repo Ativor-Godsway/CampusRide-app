@@ -1485,6 +1485,8 @@ export interface ScheduledCarRow {
 
 export interface ScheduledDayBody {
   day: string;
+  /** Every car of the day with its riders (absent from older servers). */
+  cars?: ScheduledCarDetail[];
   totals: {
     bookings: number;
     seats: number;
@@ -1504,7 +1506,59 @@ export interface ScheduledDayBody {
 }
 
 export const getScheduledDay = (token: string, day?: string) =>
-  get<ScheduledDayBody>(token, `/admin/scheduled${day ? `?day=${encodeURIComponent(day)}` : ""}`);
+  get<ScheduledDayBody>(token, `${analyticsBase}/scheduled${day ? `?day=${encodeURIComponent(day)}` : ""}`);
+
+/** A person on the Scheduled page: admins only (the investor's answers have none). */
+export interface ScheduledPerson {
+  id: string;
+  name: string;
+  phone: string;
+}
+
+export const SCHEDULED_BOOKING_STATUSES = ["WAITING", "ACCEPTED", "ON_THE_WAY", "PICKED_UP", "COMPLETED", "CANCELLED", "NO_SHOW", "LIVE", "NO_DRIVER"] as const;
+export type ScheduledBookingStatus = (typeof SCHEDULED_BOOKING_STATUSES)[number];
+
+export interface ScheduledBookingDetail {
+  id: string;
+  bookedAt: string;
+  arriveBy: string;
+  from: string;
+  to: string;
+  seats: number;
+  pricePesewas: number;
+  status: ScheduledBookingStatus;
+  statusLabel: string;
+  cancelReason: string | null;
+  cancelledAt: string | null;
+  lateCancel: boolean;
+  pickedUpAt: string | null;
+  droppedOffAt: string | null;
+  riderLabel: string;
+  rider?: ScheduledPerson;
+  cancelNote?: string | null;
+  liveDriver?: ScheduledPerson | null;
+}
+
+export interface ScheduledCarDetail {
+  id: string;
+  arriveBy: string;
+  pickupAround: string | null;
+  status: ScheduledCarRow["status"];
+  statusLabel: string;
+  seats: number;
+  pricePesewas: number;
+  acceptedAt: string | null;
+  acceptedVia: string | null;
+  givenBack: number;
+  takenBack: number;
+  liveReason: string | null;
+  rideId: string | null;
+  driver?: ScheduledPerson | null;
+  bookings: ScheduledBookingDetail[];
+}
+
+export const getScheduledCar = (token: string, id: string) =>
+  get<{ car: ScheduledCarDetail; timeline: Array<{ at: string; what: string }> }>(token, `${analyticsBase}/scheduled/cars/${encodeURIComponent(id)}`);
 
 export interface ScheduleSettingsBody {
   settings: import("@rida/shared").ScheduleSettings & { updatedAt: string | null; updatedBy: { id: string; name: string } | null };
