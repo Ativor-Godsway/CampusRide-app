@@ -101,7 +101,7 @@ export async function scheduledDayForAdmin(prisma: PrismaClient, day: string | n
     };
   });
 
-  return { day: key, totals, slots: [...slots].map(([arriveBy, list]) => ({ arriveBy, cars: list })), recent };
+  return { day: key, from, totals, slots: [...slots].map(([arriveBy, list]) => ({ arriveBy, cars: list })), recent };
 }
 
 export interface TomorrowScheduledRow {

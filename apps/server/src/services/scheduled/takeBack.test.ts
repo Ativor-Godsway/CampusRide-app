@@ -23,6 +23,7 @@ import { acceptScheduledCar, driverCancelScheduledCar, evaluateCarNow } from "./
 import { driverSchedule } from "./views";
 import { scheduledDayForAdmin } from "./admin";
 import { scheduledCancels } from "../../routes/adminInsights";
+import { scheduledCarDetail, scheduledCarsForDay } from "./adminDetail";
 
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
@@ -174,5 +175,50 @@ describe("cancel reasons", () => {
         ["Other", 1],
       ].sort(),
     );
+  });
+});
+
+describe("the admin Scheduled page", () => {
+  it("each car with its riders (who shares with whom), statuses, driver and timeline; nothing personal without people", async () => {
+    const at = newDay();
+    const d = await driver();
+    const [r1, r2, r3] = [await rider(), await rider(), await rider()];
+    const a = await book(r1.id, at(10), at(6), 2);
+    await book(r2.id, at(10), at(6, 1));
+    const gone = await book(r3.id, at(10), at(6, 2));
+    expect(gone.carId).toBe(a.carId);
+    await cancelScheduledBooking(prisma, r3.id, gone.id, at(7), { reason: "CLASS_TIME_CHANGED", note: "Moved to 2 pm" });
+    await acceptScheduledCar(prisma, d.id, a.carId, "POPUP", at(7, 5));
+    await driverCancelScheduledCar(prisma, d.id, a.carId, at(7, 10));
+    await acceptScheduledCar(prisma, d.id, a.carId, "SCHEDULE", at(7, 15));
+
+    const cars = await scheduledCarsForDay(prisma, at(0), { people: true });
+    const car = cars.find((c) => c.id === a.carId)!;
+    expect(car).toMatchObject({ status: "ACCEPTED", statusLabel: "Driver accepted", seats: 3, pricePesewas: 2100, givenBack: 1, takenBack: 1 });
+    expect(car.driver).toMatchObject({ id: d.id, phone: expect.stringMatching(/^\+233/) });
+    expect(car.pickupAround && Date.parse(car.pickupAround)).toBeLessThan(at(10).getTime());
+    expect(car.bookings).toHaveLength(3);
+    const byRider = new Map(car.bookings.map((b) => [b.rider!.id, b]));
+    expect(byRider.get(r1.id)).toMatchObject({ seats: 2, pricePesewas: 1400, status: "ACCEPTED", bookedAt: at(6).toISOString(), rider: { phone: expect.stringMatching(/^\+233/) } });
+    expect(byRider.get(r3.id)).toMatchObject({ status: "CANCELLED", statusLabel: "Cancelled · Class time changed", cancelReason: "Class time changed", cancelNote: "Moved to 2 pm" });
+    // The cancelled rider comes last.
+    expect(car.bookings[2]!.rider!.id).toBe(r3.id);
+
+    const detail = (await scheduledCarDetail(prisma, a.carId, { people: true }))!;
+    const what = detail.timeline.map((t) => t.what);
+    expect(what.some((w) => /booked \(2 seat\(s\)\), a new car$/.test(w))).toBe(true);
+    expect(what.some((w) => /cancelled: Class time changed \(free\)$/.test(w))).toBe(true);
+    expect(what.filter((w) => / accepted from the pop-up$/.test(w))).toHaveLength(1);
+    expect(what.filter((w) => / gave the car back$/.test(w))).toHaveLength(1);
+    expect(what.filter((w) => / took the car back$/.test(w))).toHaveLength(1);
+
+    // Without people (the investor): no rider or driver objects, no note; "Rider 1".
+    const anon = (await scheduledCarsForDay(prisma, at(0), { people: false })).find((c) => c.id === a.carId)!;
+    expect("driver" in anon).toBe(false);
+    expect(anon.bookings.every((b) => !("rider" in b) && !("cancelNote" in b) && !("liveDriver" in b))).toBe(true);
+    expect(anon.bookings.map((b) => b.riderLabel)).toEqual(["Rider 1", "Rider 2", "Rider 3"]);
+    const anonDetail = JSON.stringify(await scheduledCarDetail(prisma, a.carId, { people: false }));
+    for (const id of [d.id, r1.id, r2.id, r3.id]) expect(anonDetail.includes(id)).toBe(false);
+    expect(anonDetail).toContain("The driver gave the car back");
   });
 });

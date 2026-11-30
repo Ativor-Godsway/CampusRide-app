@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { timeInputValue } from "../lib/clockInput";
 import {
   DEFAULT_CLOSE,
   DEFAULT_OPEN,
@@ -21,7 +22,7 @@ import { dayAndTime } from "../lib/time";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 
 /** One day in the form: the times stay typed in even while "closed all day" is ticked. */
-interface DayRow {
+export interface DayRow {
   closed: boolean;
   open: string;
   close: string;
@@ -48,6 +49,29 @@ export function weekLine(weekly: (DayHours | null)[]): string {
   }
   const short = (d: number) => WEEKDAY_NAMES[d]!.slice(0, 3);
   return parts.map((p) => `${p.from === p.to ? short(p.from) : `${short(p.from)}–${short(p.to)}`} ${p.text}`).join(" · ");
+}
+
+/**
+ * The rows as the schedule to save: each time read as "HH:MM" whatever the
+ * browser's field gave (lib/clockInput.ts: "08:30", "08:30:00", "8:30 AM"),
+ * closing at 00:00 meaning midnight ("24:00": a time field can't say it).
+ * A missing or half-typed time is a friendly error naming the day.
+ */
+export function weeklyFromRows(rows: readonly DayRow[]): { weekly: (DayHours | null)[] } | { error: string } {
+  const weekly: (DayHours | null)[] = [];
+  for (const [day, r] of rows.entries()) {
+    if (r.closed) {
+      weekly.push(null);
+      continue;
+    }
+    const open = timeInputValue(r.open);
+    const close = timeInputValue(r.close);
+    const name = WEEKDAY_NAMES[day];
+    if (!open) return { error: `${name}: the opening time isn't complete. Enter a time like 8:30 AM.` };
+    if (!close) return { error: `${name}: the closing time isn't complete. Enter a time like 7:00 PM.` };
+    weekly.push({ open, close: close === "00:00" ? "24:00" : close });
+  }
+  return { weekly };
 }
 
 function toRows(weekly: (DayHours | null)[]): DayRow[] {
@@ -111,9 +135,13 @@ export function ServiceHoursCard() {
 
   function save(event: React.FormEvent) {
     event.preventDefault();
-    // A time input can't say 24:00: closing at 00:00 means at midnight, the end of that day.
-    const weekly = rows.map((r) => (r.closed ? null : { open: r.open, close: r.close === "00:00" ? "24:00" : r.close }));
-    const checked = readWeeklySchedule(weekly);
+    setNotice(null);
+    const read = weeklyFromRows(rows);
+    if ("error" in read) {
+      setError(read.error);
+      return;
+    }
+    const checked = readWeeklySchedule(read.weekly);
     if ("error" in checked) {
       setError(checked.error);
       return;
@@ -125,7 +153,7 @@ export function ServiceHoursCard() {
         blockWhenNoDrivers: blockNoDrivers,
       });
       await load();
-      setNotice("Saved. Riders' apps update within seconds.");
+      setNotice("Service hours saved. Riders' apps update within seconds.");
     });
   }
 

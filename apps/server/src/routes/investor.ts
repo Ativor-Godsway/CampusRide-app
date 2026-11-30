@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PrismaClient } from "@prisma/client";
 import { useRequestValidation } from "../http/validation";
 import { staffOnly } from "../middleware/staff";
-import { noInput, object, oneOf, text } from "../http/schemas";
+import { idParams, noInput, object, oneOf, text } from "../http/schemas";
 import { cached } from "../services/admin/cache";
 import { LAUNCH_DAY, loadKpis } from "../services/admin/kpis";
 import { accraDay, periodKey, startOfAccraDay } from "../services/admin/period";
@@ -11,7 +11,8 @@ import { FEED_STATUSES, requestsFeed, type FeedStatus } from "../services/invest
 import { periodOr400 } from "./adminDashboard";
 import { cancellationsBody, supplyDemandBody } from "./adminInsights";
 import { refusedBookingsBody } from "./adminDispatch";
-import { scheduledTomorrow } from "../services/scheduled/admin";
+import { scheduledDayForAdmin, scheduledTomorrow } from "../services/scheduled/admin";
+import { scheduledCarDetail, scheduledCarsForDay } from "../services/scheduled/adminDetail";
 
 /**
  * The investor portal's data (admins can open it too):
@@ -22,6 +23,8 @@ import { scheduledTomorrow } from "../services/scheduled/admin";
  *   GET /investor/cancellations   Cancellations: the counts and reasons, without the list of rides
  *   GET /investor/refused-bookings   Refused bookings (on Supply & demand): counts only, anonymous
  *   GET /investor/scheduled-tomorrow  Overview's tomorrow's scheduled rides: counts, times and zones, no names
+ *   GET /investor/scheduled       one day's scheduled cars and bookings: "Rider 1", places, times, statuses; no names
+ *   GET /investor/scheduled/cars/:id  one car's timeline, the same way
  *
  * NOTHING personal is ever sent from here: no rider or driver names, phone
  * numbers, plates, photos, exact GPS points, notes, chats or account ids.
@@ -52,6 +55,8 @@ const SCHEMAS = {
   requests: { querystring: object({ day: text(10), status: oneOf(FEED_STATUSES) }) },
   period: { querystring: object(period, ["from", "to"]) },
   none: noInput,
+  day: { querystring: object({ day: text(10) }) },
+  car: { params: idParams, querystring: noInput.querystring },
 };
 
 export function registerInvestorRoutes(app: FastifyInstance, prisma: PrismaClient): void {
@@ -92,6 +97,20 @@ export function registerInvestorRoutes(app: FastifyInstance, prisma: PrismaClien
 
   app.get("/investor/scheduled-tomorrow", { ...gate, schema: SCHEMAS.none }, async (_request, reply) => {
     return reply.header("cache-control", "no-store").send(await scheduledTomorrow(prisma, { riderNames: false }));
+  });
+
+  app.get("/investor/scheduled", { ...gate, schema: SCHEMAS.day }, async (request, reply) => {
+    const { day } = (request.query ?? {}) as { day?: string };
+    if (day !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(day)) return reply.code(400).send({ error: "day must be YYYY-MM-DD" });
+    const { from, day: key, totals, recent } = await scheduledDayForAdmin(prisma, day ?? null);
+    // No slots (they carry drivers' names): the cars without people.
+    return reply.header("cache-control", "no-store").send({ day: key, totals, recent, slots: [], cars: await scheduledCarsForDay(prisma, from, { people: false }) });
+  });
+
+  app.get("/investor/scheduled/cars/:id", { ...gate, schema: SCHEMAS.car }, async (request, reply) => {
+    const detail = await scheduledCarDetail(prisma, (request.params as { id: string }).id, { people: false });
+    if (!detail) return reply.code(404).send({ error: "Scheduled car not found." });
+    return reply.header("cache-control", "no-store").send(detail);
   });
 
   app.get("/investor/cancellations", { ...gate, schema: SCHEMAS.period }, async (request, reply) => {
