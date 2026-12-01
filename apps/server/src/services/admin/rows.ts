@@ -25,6 +25,11 @@ export const RIDE_ROW_SELECT = {
   booking: true,
   pickupLabel: true,
   dropoffLabel: true,
+  // How a driver took it (POPUP, LIST, BOARD, AUTO, next_trip), and a next trip queued on a busy driver.
+  acceptedVia: true,
+  nextTripDriverId: true,
+  nextTripQueuedAt: true,
+  nextTripDriver: { select: { id: true, name: true } },
   // The fare is read from the seats (Ride.fareTotal is never written).
   passengers: { select: { status: true, lockedFare: true, fareCharged: true, seats: true, waitFee: true } },
   rider: { select: { id: true, name: true, phone: true } },
@@ -75,6 +80,13 @@ export function rideRow(ride: RideRowSource) {
     riderCancelReasonLabel: ride.riderCancelReason ? RIDER_CANCEL_REASON_LABELS[ride.riderCancelReason] : null,
     riderCancelNote: ride.riderCancelNote,
     riderCancelFlagged: ride.riderCancelReason !== null && FLAGGED_RIDER_CANCEL_REASONS.includes(ride.riderCancelReason),
+    /** How a driver took it: POPUP, LIST, BOARD, AUTO, or "next_trip" (from a busy driver's queue). Null: older or not taken. */
+    acceptedVia: ride.acceptedVia,
+    /** Waiting as a busy driver's next trip (services/ride/nextTrip.ts): that driver, and since when. */
+    nextTrip:
+      ride.status === "REQUESTED" && ride.nextTripDriverId && ride.nextTripDriver
+        ? { driverId: ride.nextTripDriver.id, driverName: ride.nextTripDriver.name, queuedAt: (ride.nextTripQueuedAt ?? ride.createdAt).toISOString() }
+        : null,
   };
 }
 

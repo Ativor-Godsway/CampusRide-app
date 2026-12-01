@@ -18,6 +18,13 @@ let windowSeconds = DEFAULT_SEARCH_WINDOW_SECONDS;
 /** Fill moving cars first (services/ride/movingFirst.ts): the whole step, and the auto-add default. */
 // Auto-add is OFF by default (2026-11-28): drivers who never chose get the 20 s exclusive offer.
 let moving = { movingFirstEnabled: true, autoAddDefault: false };
+/** Next trip offers (services/ride/nextTrip.ts): OFF until an admin turns them on. */
+let nextTrip = false;
+
+/** Whether busy drivers are offered next trips now (from memory). */
+export function nextTripEnabled(): boolean {
+  return nextTrip;
+}
 
 /** The moving-car step's switches now (from memory). */
 export function movingFirstSettings(): { movingFirstEnabled: boolean; autoAddDefault: boolean } {
@@ -33,6 +40,7 @@ export interface SearchWindowSetting {
   searchWindowSeconds: number;
   movingFirstEnabled: boolean;
   autoAddDefault: boolean;
+  nextTripEnabled: boolean;
   updatedAt: Date | null;
   updatedBy: string | null;
 }
@@ -42,7 +50,8 @@ export async function readSearchWindow(prisma: PrismaClient): Promise<SearchWind
   const row = await prisma.dispatchSetting.findUnique({ where: { id: SETTING_ID } });
   windowSeconds = row?.searchWindowSeconds ?? DEFAULT_SEARCH_WINDOW_SECONDS;
   moving = { movingFirstEnabled: row?.movingFirstEnabled ?? true, autoAddDefault: row?.autoAddDefault ?? false };
-  return { searchWindowSeconds: windowSeconds, ...moving, updatedAt: row?.updatedAt ?? null, updatedBy: row?.updatedBy ?? null };
+  nextTrip = row?.nextTripEnabled ?? false;
+  return { searchWindowSeconds: windowSeconds, ...moving, nextTripEnabled: nextTrip, updatedAt: row?.updatedAt ?? null, updatedBy: row?.updatedBy ?? null };
 }
 
 /** Reloads it, never throwing (the minute timer). */
@@ -92,6 +101,27 @@ export async function saveMovingFirstSettings(
     }),
   ]);
   return readSearchWindow(prisma);
+}
+
+/** Turns next trip offers on or off, with an audit row. Applies at once (this server's memory too). */
+export async function saveNextTripSetting(prisma: PrismaClient, enabled: boolean, adminId: string): Promise<SearchWindowSetting> {
+  const before = nextTrip;
+  await prisma.$transaction([
+    prisma.dispatchSetting.upsert({
+      where: { id: SETTING_ID },
+      create: { id: SETTING_ID, nextTripEnabled: enabled, updatedBy: adminId },
+      update: { nextTripEnabled: enabled, updatedBy: adminId },
+    }),
+    prisma.adminAuditLog.create({
+      data: { actor: adminId, action: "dispatch.next_trip", target: SETTING_ID, reason: `next trip offers ${before ? "on" : "off"} → ${enabled ? "on" : "off"}` },
+    }),
+  ]);
+  return readSearchWindow(prisma);
+}
+
+/** Tests only: next trip offers on or off without the database. */
+export function setNextTripForTests(enabled: boolean = false): void {
+  nextTrip = enabled;
 }
 
 /** Tests only: the moving-car switches without the database. */

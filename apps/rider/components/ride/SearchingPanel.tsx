@@ -2,6 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Animated, Easing, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import {
+  NEXT_TRIP_RIDER_CANCEL_NOTE,
+  NEXT_TRIP_RIDER_TITLE,
+  nextTripRiderEta,
   FINISHING_TRIPS_AFTER_MS,
   SEARCH_STEP_DONE_MS,
   SEARCH_TIP_MS,
@@ -81,6 +84,33 @@ export function SearchingPanel({
   const steps = searchSteps(elapsed, status, pickupPlaceName);
   const note = searchLiveNote(elapsed, status);
   const tips = searchTips(status);
+
+  // A driver finishing a trip nearby took it as their next trip (@rida/shared rides/nextTrip).
+  if (status?.nextTrip) {
+    const eta = nextTripRiderEta(status.nextTrip);
+    return (
+      <View style={styles.section} testID="search-next-trip">
+        <View style={styles.heading}>
+          <Text variant="title2" accessibilityRole="header">
+            {NEXT_TRIP_RIDER_TITLE}
+          </Text>
+          <Text variant="subhead" color="secondary" tabular>
+            {rideType === "SHARED" ? "Shared" : "Ride alone"} · {priceLabel} · Cash
+          </Text>
+        </View>
+        <View style={styles.line} accessible accessibilityLiveRegion="polite" accessibilityLabel={`${eta} to your pickup`}>
+          <Ionicons name="time-outline" size={20} color={colors.green600} />
+          <Text variant="title3" tabular testID="search-next-trip-eta">
+            {eta}
+          </Text>
+        </View>
+        <Text variant="subhead" color="secondary">
+          They&rsquo;ll head to you as soon as they drop off their current rider. {NEXT_TRIP_RIDER_CANCEL_NOTE}
+        </Text>
+        <Button label="Cancel" variant="danger" onPress={onCancel} />
+      </View>
+    );
+  }
 
   return (
     <View style={styles.section}>

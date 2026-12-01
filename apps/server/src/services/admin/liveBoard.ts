@@ -41,13 +41,26 @@ interface BoardTrip {
   stops: Array<{ kind: "pickup" | "dropoff"; latitude: number; longitude: number; label: string; done: boolean }>;
 }
 
+/** A request queued on a busy driver as their next trip (services/ride/nextTrip.ts). */
+export interface BoardNextTrip {
+  rideId: string;
+  driverUserId: string;
+  driverName: string;
+  riderName: string;
+  type: "LONE" | "SHARED";
+  pickupLabel: string;
+  dropoffLabel: string;
+  queuedAt: string;
+}
+
 interface Board {
   drivers: BoardDriver[];
   trips: BoardTrip[];
+  nextTrips: BoardNextTrip[];
 }
 
 async function readBoard(prisma: PrismaClient): Promise<Board> {
-  const [trips, drivers] = await Promise.all([
+  const [trips, drivers, queued] = await Promise.all([
     prisma.ride.findMany({
       where: { status: { in: [...ACTIVE_DRIVER_STATUSES] }, isReviewDemo: false, driverId: { not: null } },
       select: {
@@ -93,7 +106,33 @@ async function readBoard(prisma: PrismaClient): Promise<Board> {
         user: { select: { name: true } },
       },
     }),
+    prisma.ride.findMany({
+      where: { status: "REQUESTED", driverId: null, nextTripDriverId: { not: null }, isReviewDemo: false },
+      select: {
+        id: true,
+        type: true,
+        nextTripDriverId: true,
+        nextTripQueuedAt: true,
+        pickupLabel: true,
+        dropoffLabel: true,
+        pickupZone: { select: { name: true } },
+        dropoffZone: { select: { name: true } },
+        rider: { select: { name: true } },
+        nextTripDriver: { select: { name: true } },
+      },
+      orderBy: { nextTripQueuedAt: "asc" },
+    }),
   ]);
+  const nextTrips: BoardNextTrip[] = queued.map((q) => ({
+    rideId: q.id,
+    driverUserId: q.nextTripDriverId!,
+    driverName: q.nextTripDriver?.name ?? "",
+    riderName: q.rider.name,
+    type: q.type,
+    pickupLabel: q.pickupLabel ?? q.pickupZone.name,
+    dropoffLabel: q.dropoffLabel ?? q.dropoffZone.name,
+    queuedAt: (q.nextTripQueuedAt ?? new Date()).toISOString(),
+  }));
   const onTripIds = new Set(trips.map((t) => t.driverId!));
   // A driver on a trip who went offline in the app is still driving it.
   const missing = [...onTripIds].filter((id) => !drivers.some((d) => d.userId === id));
@@ -104,6 +143,7 @@ async function readBoard(prisma: PrismaClient): Promise<Board> {
       })
     : [];
   return {
+    nextTrips,
     drivers: [...drivers, ...extra].map((d) => ({
       userId: d.userId,
       driverId: d.id,
@@ -147,6 +187,7 @@ export async function liveSnapshot(prisma: PrismaClient, now: number = Date.now(
   const board = await cached(BOARD_KEY, () => readBoard(prisma), AGGREGATE_TTL_MS, now);
   const positions = freshDriverPositions(LIVE_POSITION_FRESH_MS, now);
   const tripByDriver = new Map(board.trips.map((t) => [t.driverUserId, t]));
+  const nextByDriver = new Map(board.nextTrips.map((t) => [t.driverUserId, t.rideId]));
 
   const drivers = board.drivers.map((d) => {
     const live = positions.get(d.userId);
@@ -167,6 +208,8 @@ export async function liveSnapshot(prisma: PrismaClient, now: number = Date.now(
       plate: d.plate,
       status: onTrip ? ("ON_TRIP" as const) : ("WAITING" as const),
       rideId: trip?.rideId ?? live?.rideId ?? null,
+      /** The request queued on them as their next trip, if any. */
+      nextTripRideId: nextByDriver.get(d.userId) ?? null,
       position,
       seenAt: seenAt > 0 ? new Date(seenAt).toISOString() : null,
       app: presence ? { connected: presence.connected, state: presence.state } : null,
@@ -195,12 +238,15 @@ export async function liveSnapshot(prisma: PrismaClient, now: number = Date.now(
     drivers,
     requests,
     trips: board.trips,
+    /** Requests queued on busy drivers as their next trip (not in `requests`: nobody else is offered them). */
+    nextTrips: board.nextTrips,
     counts: {
       online: drivers.length,
       onTrip,
       waitingDrivers: drivers.length - onTrip,
       ridersWaiting: requests.length,
       tripsRunning: board.trips.length,
+      nextTripsQueued: board.nextTrips.length,
     },
   };
 }

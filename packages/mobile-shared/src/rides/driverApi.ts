@@ -5,6 +5,8 @@ import type {
   LastCredit,
   LatLng,
   MomoNetwork,
+  NextTripState,
+  QueuedNextTrip,
   PassengerStatus,
   PaystackQuote,
   Ride,
@@ -16,6 +18,7 @@ import type {
 } from "@rida/shared";
 import { asArray, readList, type SeatWait } from "@rida/shared";
 import { api } from "../auth/apiClient";
+import { errorStatus } from "../auth/errorMessage";
 
 export interface DriverProfile {
   id: string;
@@ -827,4 +830,28 @@ export async function saveDriverSettings(autoAddRiders: boolean): Promise<Driver
 /** Undo an auto-added rider (within 15 s, before pickup). */
 export async function undoAutoAdd(carId: string, passengerId: string): Promise<void> {
   await api.post(`/rides/${carId}/passengers/${passengerId}/undo-add`, {});
+}
+
+// ─── Next trip (@rida/shared rides/nextTrip.ts) ─────────────────────────────
+
+/** The next-trip offer open to this driver, and their queued next trip. A server too old to say: neither. */
+export async function getNextTrip(): Promise<NextTripState> {
+  try {
+    const res = await api.get<Partial<NextTripState>>("/driver/next-trip");
+    return { offer: res.data?.offer ?? null, queued: res.data?.queued ?? null };
+  } catch (err) {
+    if (errorStatus(err) === 404) return { offer: null, queued: null };
+    throw err;
+  }
+}
+
+/** Accept a next-trip offer. `startedRideId`: the current trip had already ended, so this is the trip now. */
+export async function acceptNextTrip(rideId: string): Promise<{ queued: QueuedNextTrip | null; startedRideId: string | null }> {
+  const res = await api.post<{ queued: QueuedNextTrip | null; startedRideId: string | null }>(`/rides/${rideId}/next-trip/accept`, {});
+  return { queued: res.data.queued ?? null, startedRideId: res.data.startedRideId ?? null };
+}
+
+/** Give the queued next trip back: the rider's request searches again. */
+export async function giveBackNextTrip(rideId: string): Promise<void> {
+  await api.post(`/rides/${rideId}/next-trip/give-back`, {});
 }

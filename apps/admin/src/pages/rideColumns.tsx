@@ -80,6 +80,12 @@ export function rideColumns(opts: { now?: number; withSeats?: boolean; compact?:
           <span className="status-cell">
             <Chip tone={chip.tone}>{chip.label}</Chip>
             {r.open ? <OpenChip createdAt={r.createdAt} now={opts.now} /> : null}
+            {r.nextTrip ? (
+              <Chip tone="neutral" title={`Queued as ${r.nextTrip.driverName}'s next trip: starts when their current trip ends`}>
+                Next trip · {shortName(r.nextTrip.driverName)}
+              </Chip>
+            ) : null}
+            {r.acceptedVia === "next_trip" ? <span className="muted small">via next trip</span> : null}
             {r.riderCancelFlagged ? <Chip tone="amber" title={r.riderCancelReasonLabel ?? undefined}>Check driver</Chip> : null}
           </span>
         );

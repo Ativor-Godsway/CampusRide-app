@@ -342,4 +342,24 @@ describe("the panel's motion", () => {
     // Same steps, same words.
     expect(screen.getByText("Finding drivers near Akuafo Hall…")).toBeOnTheScreen();
   });
+
+  it("a busy driver took it as their next trip: 'finishing a trip nearby', about N min, free to cancel", async () => {
+    const cancel = jest.fn();
+    await render(
+      <SearchingPanel
+        pickupPlaceName="Akuafo Hall"
+        rideType="LONE"
+        priceLabel="GH₵15"
+        broadcastStartedAt={new Date(Date.now() - 30 * SECOND).toISOString()}
+        status={{ ...searchStatus(), nextTrip: { minutesToPickup: 6 } }}
+        onCancel={cancel}
+      />,
+    );
+    expect(screen.getByText("Your driver is finishing a trip nearby")).toBeOnTheScreen();
+    expect(screen.getByTestId("search-next-trip-eta")).toHaveTextContent("About 6 min");
+    expect(screen.getByText(/You can cancel for free until they start heading to you\./)).toBeOnTheScreen();
+    expect(screen.queryByText("Finding your driver")).toBeNull();
+    await fireEvent.press(screen.getByText("Cancel"));
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
 });

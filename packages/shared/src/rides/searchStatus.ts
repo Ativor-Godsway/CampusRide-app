@@ -1,6 +1,7 @@
 import { formatCedis } from "../format/currency";
 import { getSharedFarePerRider } from "../pricing/pricing";
 import type { NearbyCar } from "./nearbyCars";
+import { parseRiderNextTrip, type RiderNextTrip } from "./nextTrip";
 
 /**
  * The rider's "Finding your driver" screen (2026-11-26): what the search is
@@ -52,6 +53,11 @@ export interface RideSearchStatus {
   freeWaitSeconds: number | null;
   /** Approximate cars for the map, as GET /rides/nearby-cars: no driver id, position moved 10-25 m. */
   cars: NearbyCar[];
+  /**
+   * A busy driver has this request queued as their next trip (rides/nextTrip):
+   * "Your driver is finishing a trip nearby. About 6 min". Null or absent: not queued.
+   */
+  nextTrip?: RiderNextTrip | null;
 }
 
 // ── Server-side rules ─────────────────────────────────────────────────────
@@ -273,5 +279,6 @@ export function parseRideSearchStatus(raw: unknown): RideSearchStatus | null {
     usualWait: from !== null && to !== null && from >= 1 && to > from ? { fromMinutes: from, toMinutes: to } : null,
     freeWaitSeconds: count(s.freeWaitSeconds) || null,
     cars: Array.isArray(s.cars) ? s.cars.map(carOf).filter((c): c is NearbyCar => c !== null) : [],
+    nextTrip: parseRiderNextTrip(s.nextTrip),
   };
 }

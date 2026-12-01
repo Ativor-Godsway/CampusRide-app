@@ -11,7 +11,8 @@ import { cached, clearAdminCache } from "../services/admin/cache";
 import { accraDay, daysIn, periodKey, type Period } from "../services/admin/period";
 import { getFarePricing, saveFarePricing } from "../services/ride/farePricing";
 import { refusedBookingCounts } from "../services/ride/refusedBookings";
-import { readSearchWindow, saveMovingFirstSettings, saveSearchWindow } from "../services/ride/searchWindow";
+import { readSearchWindow, saveMovingFirstSettings, saveNextTripSetting, saveSearchWindow } from "../services/ride/searchWindow";
+import { NEXT_TRIP_ACCEPTED_VIA } from "@rida/shared";
 import { readWaitFeeSettings, saveWaitFeeSettings, waitFeesByDay } from "../services/ride/waitFee";
 import {
   ZoneNeighbourError,
@@ -55,7 +56,7 @@ const SCHEMAS = {
   refused: { querystring: object({ from: text(40), to: text(40) }, ["from", "to"]) },
   dispatchSettings: noInput,
   saveDispatchSettings: {
-    body: object({ searchWindowSeconds: integer(1, 100_000), movingFirstEnabled: boolean, autoAddDefault: boolean }, ["searchWindowSeconds"]),
+    body: object({ searchWindowSeconds: integer(1, 100_000), movingFirstEnabled: boolean, autoAddDefault: boolean, nextTripEnabled: boolean }, ["searchWindowSeconds"]),
   },
   waitFeeSettings: noInput,
   saveWaitFeeSettings: {
@@ -180,24 +181,32 @@ export function registerAdminDispatchRoutes(app: FastifyInstance, prisma: Prisma
     const admin = setting.updatedBy ? await prisma.user.findUnique({ where: { id: setting.updatedBy }, select: { id: true, name: true } }) : null;
     // Fill moving cars first: what the step did with live Shared requests, last 7 days (analysis).
     const since = new Date(Date.now() - 7 * 24 * 60 * 60_000);
-    const steps = await prisma.ride.groupBy({
-      by: ["movingStep"],
-      where: { createdAt: { gte: since }, isReviewDemo: false, type: "SHARED", movingStep: { not: null } },
-      _count: { _all: true },
-    });
+    const [steps, nextQueued, nextStarted] = await Promise.all([
+      prisma.ride.groupBy({
+        by: ["movingStep"],
+        where: { createdAt: { gte: since }, isReviewDemo: false, type: "SHARED", movingStep: { not: null } },
+        _count: { _all: true },
+      }),
+      // Next trips (services/ride/nextTrip.ts), last 7 days: accepted by a busy driver, and became their trip.
+      prisma.ride.count({ where: { createdAt: { gte: since }, isReviewDemo: false, nextTripQueuedAt: { not: null } } }),
+      prisma.ride.count({ where: { createdAt: { gte: since }, isReviewDemo: false, acceptedVia: NEXT_TRIP_ACCEPTED_VIA } }),
+    ]);
     return {
       settings: {
         searchWindowSeconds: setting.searchWindowSeconds,
         movingFirstEnabled: setting.movingFirstEnabled,
         autoAddDefault: setting.autoAddDefault,
+        nextTripEnabled: setting.nextTripEnabled,
         updatedAt: setting.updatedAt?.toISOString() ?? null,
         updatedBy: admin,
       },
-      defaults: { searchWindowSeconds: DEFAULT_SEARCH_WINDOW_SECONDS, movingFirstEnabled: true, autoAddDefault: false },
+      defaults: { searchWindowSeconds: DEFAULT_SEARCH_WINDOW_SECONDS, movingFirstEnabled: true, autoAddDefault: false, nextTripEnabled: false },
       bounds: SEARCH_WINDOW_BOUNDS_SECONDS,
       /** How long a driver's offer pop-up lasts: set on the server (DRIVER_OFFER_SECONDS), shown read-only. */
       offerSeconds: config.driverOfferSeconds,
       movingSteps7d: Object.fromEntries(steps.map((r) => [r.movingStep!, r._count._all])),
+      /** Next trips, last 7 days: queued (accepted by a busy driver; includes ones still queued) and started (acceptedVia "next_trip"). */
+      nextTrips7d: { queued: nextQueued, started: nextStarted },
     };
   }
 
@@ -210,10 +219,11 @@ export function registerAdminDispatchRoutes(app: FastifyInstance, prisma: Prisma
   /** Saves it: requests already searching follow the new length too. Audit-logged. */
   app.put("/admin/dispatch-settings", { ...gate, schema: SCHEMAS.saveDispatchSettings, config: write }, async (request, reply) => {
     if (!(await requireAdmin(request, reply))) return;
-    const { searchWindowSeconds, movingFirstEnabled, autoAddDefault } = request.body as {
+    const { searchWindowSeconds, movingFirstEnabled, autoAddDefault, nextTripEnabled } = request.body as {
       searchWindowSeconds: number;
       movingFirstEnabled?: boolean;
       autoAddDefault?: boolean;
+      nextTripEnabled?: boolean;
     };
     const problem = searchWindowProblem(searchWindowSeconds);
     if (problem) return reply.code(400).send({ error: problem });
@@ -223,6 +233,10 @@ export function registerAdminDispatchRoutes(app: FastifyInstance, prisma: Prisma
     const moving = { movingFirstEnabled: movingFirstEnabled ?? now.movingFirstEnabled, autoAddDefault: autoAddDefault ?? now.autoAddDefault };
     if (moving.movingFirstEnabled !== now.movingFirstEnabled || moving.autoAddDefault !== now.autoAddDefault) {
       await saveMovingFirstSettings(prisma, moving, request.user!.userId);
+    }
+    // An admin page from before next trips sends none: it stays as it is.
+    if (nextTripEnabled !== undefined && nextTripEnabled !== now.nextTripEnabled) {
+      await saveNextTripSetting(prisma, nextTripEnabled, request.user!.userId);
     }
     return reply.send(await dispatchSettingsBody());
   });

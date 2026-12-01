@@ -20,6 +20,7 @@ import { dispatchPlan } from "./dispatch";
 import { noteSearchDispatched, searchProgress } from "./searchProgress";
 import { ACTIVE_DRIVER_STATUSES } from "./stateMachine";
 import { waitFeeSettings } from "./waitFee";
+import { minutesToPickupFor } from "./nextTrip";
 
 /**
  * The rider's "Finding your driver" screen (@rida/shared rides/searchStatus):
@@ -105,6 +106,8 @@ type SearchingRide = {
   pickupZoneId: string;
   pickupLat: number | null;
   pickupLng: number | null;
+  nextTripDriverId: string | null;
+  nextTripEtaMin: number | null;
 };
 
 /**
@@ -147,7 +150,7 @@ async function buildStatus(
         : null;
   const nearZones = computeEligibleZoneSet(ride.pickupZoneId, adjacency);
 
-  const [cars, busyZones, olderNearby, wait] = await Promise.all([
+  const [cars, busyZones, olderNearby, wait, nextTripMinutes] = await Promise.all([
     // Review demo searches see no real cars.
     ride.isReviewDemo ? Promise.resolve({ cars: [], nearestMeters: null }) : carsNear(prisma, pickup, now, progress.declined),
     ride.isReviewDemo ? Promise.resolve([]) : onTripZones(prisma, now),
@@ -161,6 +164,8 @@ async function buildStatus(
       },
     }),
     usualWait(prisma, now),
+    // Queued on a busy driver (services/ride/nextTrip.ts): about when they reach the pickup, worked out afresh each time.
+    ride.nextTripDriverId ? minutesToPickupFor(prisma, ride.nextTripDriverId, ride) : Promise.resolve(null),
   ]);
 
   const driversOnTrips: SearchScope | null =
@@ -180,6 +185,7 @@ async function buildStatus(
     usualWait: wait,
     freeWaitSeconds,
     cars: cars.cars,
+    nextTrip: ride.nextTripDriverId ? { minutesToPickup: nextTripMinutes ?? ride.nextTripEtaMin ?? 1 } : null,
   };
 }
 

@@ -152,6 +152,7 @@ export function LiveMapPage() {
                   <Chip tone="green">{data.counts.online} online</Chip>
                   <Chip tone="dark">{data.counts.onTrip} on trip</Chip>
                   <Chip tone="amber">{data.counts.ridersWaiting} waiting</Chip>
+                  {data.nextTrips?.length ? <Chip tone="neutral">{data.nextTrips.length} next trip{data.nextTrips.length === 1 ? "" : "s"} queued</Chip> : null}
                 </div>
 
                 {data.requests.length > 0 ? (
@@ -172,6 +173,27 @@ export function LiveMapPage() {
                   <p className="muted">Nobody is waiting for a driver.</p>
                 )}
 
+                {data.nextTrips?.length ? (
+                  <>
+                    <h2 className="side-title">Next trips queued</h2>
+                    <ul className="request-list" data-testid="live-next-trips">
+                      {data.nextTrips.map((n) => (
+                        <li key={n.rideId}>
+                          <button type="button" className="request-card" onClick={() => open("ride", n.rideId)}>
+                            <span className="eyebrow">
+                              After {shortName(n.driverName)}&rsquo;s trip · queued {duration(now - Date.parse(n.queuedAt))}
+                            </span>
+                            <strong>
+                              {shortName(n.riderName)} · {n.pickupLabel} → {n.dropoffLabel}
+                            </strong>
+                            <span>{n.type === "SHARED" ? "Shared" : "Ride alone"} · starts when the current trip ends</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                ) : null}
+
                 <h2 className="side-title">Drivers</h2>
                 {data.drivers.length === 0 ? (
                   <p className="muted">No drivers are online.</p>
@@ -191,6 +213,7 @@ export function LiveMapPage() {
                                 {d.seenAt ? `Seen ${ago(d.seenAt, now)}` : "Not heard from since the server restarted"}
                                 {d.app?.state === "background" ? " · app in background" : ""}
                                 {d.position && !d.position.live ? " · position not live" : ""}
+                                {d.nextTripRideId ? " · next trip queued" : ""}
                               </span>
                             </span>
                             <Chip tone={st.tone}>{st.label}</Chip>

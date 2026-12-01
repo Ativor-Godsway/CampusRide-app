@@ -178,6 +178,18 @@ export const DRIVER_EVENTS = {
    * removals come as OFFER_CLOSED. No payload. Older apps ignore it.
    */
   BOARD_CHANGED: "driver:board_changed",
+  /**
+   * Next trip (rides/nextTrip.ts): a request offered to this busy driver as
+   * their next trip. Payload: NextTripOffer. Only apps that send the
+   * "next-trip" feature get it.
+   */
+  NEXT_TRIP_OFFER: "driver:next_trip_offer",
+  /**
+   * This driver's next trip changed: queued, started (their trip now), the
+   * rider cancelled it, it went back to search, or the offer closed.
+   * Payload: NextTripChangedPayload. Refetch GET /driver/next-trip.
+   */
+  NEXT_TRIP_CHANGED: "driver:next_trip_changed",
 } as const;
 
 /** Sent to the drivers a request was offered to when it stops being available. */

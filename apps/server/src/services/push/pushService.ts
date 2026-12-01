@@ -118,6 +118,8 @@ const DEDUPE_MS: Record<PushKind, number> = {
   // Fill moving cars first: each send passes its own key (the seat / the car).
   JOINED_CAR: 60_000,
   RIDER_ADDED: 30_000,
+  // Next trip: each send passes its own key (the request and the driver).
+  NEXT_TRIP_OFFER: 60_000,
 };
 
 /**
@@ -126,7 +128,7 @@ const DEDUPE_MS: Record<PushKind, number> = {
  */
 const TTL_SECONDS: Record<PushApp, Partial<Record<PushKind, number>>> = {
   rider: {},
-  driver: { RIDE_REQUEST: 90, WENT_OFFLINE: 6 * 60 * 60, SCHEDULE_OFFER: 30 * 60 },
+  driver: { RIDE_REQUEST: 90, NEXT_TRIP_OFFER: 60, WENT_OFFLINE: 6 * 60 * 60, SCHEDULE_OFFER: 30 * 60 },
 };
 const DEFAULT_TTL_SECONDS = 10 * 60;
 

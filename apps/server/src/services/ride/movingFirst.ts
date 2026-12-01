@@ -89,6 +89,8 @@ export async function movingCarsFor(prisma: PrismaClient, request: RequestRow, n
       driver: {
         driver: { ...liveDriverWhere(now.getTime()), isApproved: true },
         rideRejections: { none: { rideId: request.id, OR: [{ reason: null }, { reason: { not: "TIMED_OUT" } }] } },
+        // A next trip queued (services/ride/nextTrip.ts): no new riders in this car.
+        nextTripRides: { none: { status: "REQUESTED", driverId: null } },
       },
     },
     include: {

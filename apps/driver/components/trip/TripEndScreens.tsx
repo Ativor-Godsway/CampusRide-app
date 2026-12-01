@@ -105,6 +105,7 @@ export function TripCompleteView({
   commissionPesewas,
   today,
   onFindNext,
+  nextTrip,
 }: {
   rideId: string;
   /** "Maison Française → Night Market". */
@@ -116,13 +117,37 @@ export function TripCompleteView({
   /** Today so far (completed trips, by the phone's clock), or null until it loads. */
   today: { pesewas: number; trips: number } | null;
   onFindNext: () => void;
+  /**
+   * A next trip was queued (rides/nextTrip.ts): "Go to next pickup" instead
+   * of "Find next trip". `ready`: the server has made it this driver's trip.
+   */
+  nextTrip?: { line: string; ready: boolean; onGo: () => void } | null;
 }) {
   useEffect(() => {
     haptics.success();
   }, []);
 
   return (
-    <EndPage footer={<Button label="Find next trip" onPress={onFindNext} />}>
+    <EndPage
+      footer={
+        nextTrip ? (
+          <View style={styles.nextFooter}>
+            <Text variant="subhead" color="secondary" style={styles.centered} testID="next-trip-line">
+              {nextTrip.line}
+            </Text>
+            <Button
+              label={nextTrip.ready ? "Go to next pickup" : "Starting your next trip…"}
+              icon="navigate-outline"
+              loading={!nextTrip.ready}
+              disabled={!nextTrip.ready}
+              onPress={nextTrip.onGo}
+            />
+          </View>
+        ) : (
+          <Button label="Find next trip" onPress={onFindNext} />
+        )
+      }
+    >
       <StateBadge tone="done" />
       <View style={styles.heading}>
         <Text variant="title1" style={styles.centered} accessibilityRole="header">
@@ -186,6 +211,7 @@ const styles = StyleSheet.create({
   body: { paddingHorizontal: spacing.gutter, gap: spacing[5], paddingBottom: spacing[6] },
   footer: { paddingHorizontal: spacing.gutter, paddingTop: spacing[3] },
   heading: { gap: spacing[2] },
+  nextFooter: { gap: spacing[2] },
   centered: { textAlign: "center" },
   badgeWrap: {
     alignSelf: "center",

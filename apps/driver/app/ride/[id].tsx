@@ -49,6 +49,7 @@ import {
   peopleWord,
   seatsWord,
   type RiderAddedPayload,
+  queuedNextTripLine,
 } from "@rida/shared";
 import {
   BottomSheet,
@@ -69,6 +70,7 @@ import {
   getFillSuggestions,
   serverReason,
   undoAutoAdd,
+  giveBackNextTrip,
   getRideSocket,
   goHome as goToHomeTab,
   openDirections,
@@ -111,6 +113,8 @@ import { useRiderAdded } from "../../lib/riderAdded";
 import { TripCompleteView, TripEndedView } from "../../components/trip/TripEndScreens";
 import { useDriverPresence } from "../../lib/presence";
 import { driverRideHistoryQueryKey, fetchRecentRideHistory } from "../../lib/earnings";
+import { nextTripQueryKey, useNextTrip, useNextTripChanges } from "../../lib/nextTrip";
+import { QueuedNextTripCard } from "../../components/trip/QueuedNextTripCard";
 
 /** The trip screen checks its trip more often than the rest of the app (a rider may cancel). */
 const TRIP_POLL_MS = 5_000;
@@ -666,6 +670,72 @@ export default function TripScreen() {
     return () => clearTimeout(t);
   }, [refused, goHome]);
 
+  // ─── Next trip (lib/nextTrip): queued after this one ─────────────────────
+  // While queued: a card with Give back. When this trip ends the server makes
+  // it the driver's trip, and the screen goes straight to its pickup.
+  const nextTrip = useNextTrip();
+  const nextChanges = useNextTripChanges();
+  const queuedNext = nextTrip.queued;
+  // The queued trip seen on this screen, kept after it starts (the summary still names it).
+  const [lastQueued, setLastQueued] = useState<typeof queuedNext>(null);
+  useEffect(() => {
+    if (queuedNext) setLastQueued(queuedNext);
+  }, [queuedNext]);
+  const startedNextId =
+    activeRide && activeRide.id !== rideId && (activeRide.id === nextChanges.startedRideId || activeRide.id === lastQueued?.rideId)
+      ? activeRide.id
+      : null;
+  const goToNextTrip = useCallback(() => {
+    if (startedNextId) router.replace(`/ride/${startedNextId}`);
+  }, [router, startedNextId]);
+  // Finished with a next trip started: a few seconds on the summary, then its pickup.
+  useEffect(() => {
+    if (!startedNextId || !(done && done.rideId === rideId)) return;
+    const t = setTimeout(goToNextTrip, 5_000);
+    return () => clearTimeout(t);
+  }, [startedNextId, done, rideId, goToNextTrip]);
+  // This trip finished: make sure the next one is picked up at once.
+  useEffect(() => {
+    if (done && done.rideId === rideId && lastQueued) void queryClient.invalidateQueries({ queryKey: driverActiveRideQueryKey });
+  }, [done, rideId, lastQueued, queryClient]);
+  // The rider cancelled the next trip, or it went back to other drivers.
+  const givingBack = useRef<string | null>(null);
+  const seenChange = useRef(nextChanges.last?.seq ?? 0);
+  useEffect(() => {
+    const last = nextChanges.last;
+    if (!last || last.seq === seenChange.current) return;
+    seenChange.current = last.seq;
+    if (last.change === "CANCELLED") {
+      setLastQueued(null);
+      showToast("The rider cancelled your next trip.");
+    } else if (last.change === "RELEASED") {
+      setLastQueued(null);
+      if (givingBack.current !== last.rideId) showToast("Your next trip went back to other drivers.");
+    }
+  }, [nextChanges.last, showToast]);
+  const confirmGiveBack = useCallback(() => {
+    const trip = queuedNext;
+    if (!trip) return;
+    Alert.alert("Give back your next trip?", "The rider will be offered to other drivers.", [
+      { text: "Keep it", style: "cancel" },
+      {
+        text: "Give back",
+        style: "destructive",
+        onPress: () => {
+          givingBack.current = trip.rideId;
+          setLastQueued(null);
+          giveBackNextTrip(trip.rideId).then(
+            () => {
+              showToast("Given back. The rider will be offered to other drivers.");
+              void queryClient.invalidateQueries({ queryKey: nextTripQueryKey });
+            },
+            (err) => setRefusal(serverReason(err) ?? "That didn't go through. Try again."),
+          );
+        },
+      },
+    ]);
+  }, [queuedNext, queryClient, showToast]);
+
   // Opened straight into a trip (a notification, a relaunch): wait for the
   // session to be restored rather than sending the driver to sign in.
   if (sessionLoading) return <SessionRestoringScreen />;
@@ -683,6 +753,11 @@ export default function TripScreen() {
         commissionPesewas={done.commissionPesewas}
         today={today}
         onFindNext={findNextTrip}
+        nextTrip={
+          lastQueued || startedNextId
+            ? { line: lastQueued ? queuedNextTripLine(lastQueued) : "Your next trip", ready: Boolean(startedNextId), onGo: goToNextTrip }
+            : null
+        }
       />
     );
   }
@@ -702,6 +777,8 @@ export default function TripScreen() {
   }
 
   if (!ride) {
+    // This trip was cancelled or ended early and the next trip started: straight to its pickup.
+    if (startedNextId) return <Redirect href={`/ride/${startedNextId}`} />;
     if (isLoading) {
       return (
         <Screen>
@@ -805,6 +882,8 @@ export default function TripScreen() {
           </Pressable>
         ) : null}
 
+        {queuedNext ? <QueuedNextTripCard trip={queuedNext} onGiveBack={confirmGiveBack} /> : null}
+
         {next ? (
           <NextStopCard
             ride={ride}
@@ -840,7 +919,7 @@ export default function TripScreen() {
               onPress={() => closeMenuThen(tellHere)}
             />
           ) : null}
-          {canAddRiders && freeSeats > 0 ? (
+          {canAddRiders && freeSeats > 0 && !queuedNext ? (
             <ListRow
               divider={nextPickup?.passengerStatus === "WAITING"}
               title="Add a rider"
@@ -850,7 +929,7 @@ export default function TripScreen() {
             />
           ) : null}
           <ListRow
-            divider={nextPickup?.passengerStatus === "WAITING" || (canAddRiders && freeSeats > 0)}
+            divider={nextPickup?.passengerStatus === "WAITING" || (canAddRiders && freeSeats > 0 && !queuedNext)}
             title="Stops"
             subtitle={`${plan.upcoming.length} to go`}
             leading={<ListRow.Icon name="list-outline" />}
