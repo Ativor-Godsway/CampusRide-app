@@ -89,6 +89,8 @@ export function openRequestWhere(now: Date): Prisma.RideWhereInput {
   return {
     status: "REQUESTED",
     driverId: null,
+    // Queued on a busy driver as their next trip (services/ride/nextTrip.ts): not open to anyone else.
+    nextTripDriverId: null,
     broadcastStartedAt: { gte: new Date(now.getTime() - searchWindowMs()) },
   };
 }
@@ -197,11 +199,12 @@ const REQUEST_INCLUDE = {
 export async function requestsThatFitCar(
   prisma: PrismaClient,
   car: CarWithPassengers,
-  driver: { userId: string; isOnline: boolean; lastLat: number | null; lastLng: number | null },
+  driver: { userId: string; isOnline: boolean; lastLat: number | null; lastLng: number | null; nextTripQueued?: boolean },
   now: Date = new Date(),
   ctx?: MergeContext,
 ) {
-  if (!driver.isOnline) return [];
+  // A next trip queued (services/ride/nextTrip.ts): no new riders in this car.
+  if (!driver.isOnline || driver.nextTripQueued) return [];
   const { free } = carSeats(car.passengers);
   if (car.type !== "SHARED" || free === 0 || !(FILLABLE_STATUSES as readonly string[]).includes(car.status)) return [];
 
@@ -252,6 +255,8 @@ export async function carsThatFitRequest(
       driver: {
         driver: { ...liveDriverWhere(now.getTime()), isApproved: true },
         rideRejections: { none: { rideId: request.id, OR: [{ reason: null }, { reason: { not: "TIMED_OUT" } }] } },
+        // A next trip queued (services/ride/nextTrip.ts): no new riders in this car.
+        nextTripRides: { none: { status: "REQUESTED", driverId: null } },
       },
     },
     include: {
@@ -391,7 +396,7 @@ export async function requestsForFreeDriver(
  * Shared car under way.
  */
 export async function requestsForDriver(prisma: PrismaClient, driverUserId: string, now: Date = new Date()) {
-  const [driver, car] = await Promise.all([
+  const [driver, car, queued] = await Promise.all([
     prisma.driver.findUnique({
       where: { userId: driverUserId },
       select: {
@@ -405,8 +410,10 @@ export async function requestsForDriver(prisma: PrismaClient, driverUserId: stri
       },
     }),
     driverCar(prisma, driverUserId),
+    // A next trip queued (services/ride/nextTrip.ts): no further offers and no new riders.
+    prisma.ride.count({ where: { nextTripDriverId: driverUserId, status: "REQUESTED", driverId: null } }),
   ]);
-  if (!driver || !driver.isOnline || !driver.isApproved) return [];
+  if (!driver || !driver.isOnline || !driver.isApproved || queued > 0) return [];
   if (car) return requestsThatFitCar(prisma, car, driver, now);
   return requestsForFreeDriver(prisma, { ...driver, isReviewDemo: driver.user.isReviewDemo }, now);
 }

@@ -178,6 +178,8 @@ model User {
   driver                 Driver?
   ridesAsRider           Ride[]                  @relation("RiderRides")
   ridesAsDriver          Ride[]                  @relation("DriverRides")
+  /// Requests queued on this driver as their next trip (services/ride/nextTrip.ts).
+  nextTripRides          Ride[]                  @relation("NextTripRides")
   ridePassengers         RidePassenger[]
   payments               Payment[]
   refreshTokens          RefreshToken[]
@@ -395,63 +397,63 @@ model ZoneAdjacency {
 }
 
 model Ride {
-  id                 String             @id @default(cuid())
-  riderId            String
-  driverId           String?
-  type               RideType
-  status             RideStatus         @default(REQUESTED)
+  id                    String             @id @default(cuid())
+  riderId               String
+  driverId              String?
+  type                  RideType
+  status                RideStatus         @default(REQUESTED)
   /// USSD vs app-originated ride — drives SMS vs push notification on transitions.
-  source             RideSource         @default(APP)
-  pickupZoneId       String
-  dropoffZoneId      String
-  occupancy          Int                @default(1)
+  source                RideSource         @default(APP)
+  pickupZoneId          String
+  dropoffZoneId         String
+  occupancy             Int                @default(1)
   /// Fare total in pesewas — computed at completion, null until then
-  fareTotal          Int?
+  fareTotal             Int?
   /// Driver's share in pesewas — computed at completion, null until then
-  driverShare        Int?
-  paymentStatus      PaymentStatus      @default(PENDING)
+  driverShare           Int?
+  paymentStatus         PaymentStatus      @default(PENDING)
   /// Cash-only launch (Phase 1): defaults to CASH so a client that omits
   /// paymentMethod can never create a ride that is unsettleable (digital
   /// payment is gated off) and that would skip the CASH CommissionLedger
   /// write. Revisit when MOOLRE_ENABLED is turned back on.
-  paymentMethod      PaymentMethod      @default(CASH)
+  paymentMethod         PaymentMethod      @default(CASH)
   /// Reason recorded on every CANCELLED transition; null otherwise
-  cancelReason       RideCancelReason?
+  cancelReason          RideCancelReason?
   /// Rider's own answer in the cancel sheet (null for system cancels and
   /// for cancels from app builds that predate the sheet).
-  riderCancelReason  RiderCancelReason?
+  riderCancelReason     RiderCancelReason?
   /// Optional free text, usually with OTHER. Max 200 chars (RIDER_CANCEL_NOTE_MAX).
-  riderCancelNote    String?            @db.VarChar(200)
-  createdAt          DateTime           @default(now())
-  departedAt         DateTime?
-  completedAt        DateTime?
+  riderCancelNote       String?            @db.VarChar(200)
+  createdAt             DateTime           @default(now())
+  departedAt            DateTime?
+  completedAt           DateTime?
   /// LEGACY (read-only since 2026-10-15): the one SOS tracking token per
   /// ride, from before links were per rider. New SOS links are TrackingLink
   /// rows; /track/:token still answers an old token from here. Nothing
   /// writes it any more — drop it once no live link can still use it.
-  trackingToken      String?            @unique
+  trackingToken         String?            @unique
   /// When a driver first took it (stats: time to match). Null before 2026-10-30.
-  matchedAt          DateTime?
+  matchedAt             DateTime?
   /// When it was cancelled (who: cancelReason). Null before 2026-10-30.
-  cancelledAt        DateTime?
+  cancelledAt           DateTime?
   /// The first time its window passed with no driver (it went to
   /// AWAITING_RIDER_DECISION), even if a driver came later. Stats only.
-  noDriverFoundAt    DateTime?
+  noDriverFoundAt       DateTime?
   /// Stamped when the ride enters REQUESTED and is broadcast to eligible
   /// drivers; the 90s dispatch timeout is measured from this (or createdAt
   /// if never set).
-  broadcastStartedAt DateTime?
+  broadcastStartedAt    DateTime?
   /// Stamped when the ride enters AWAITING_RIDER_DECISION; the 90s grace
   /// period for the rider to choose is measured from this.
-  decisionStartedAt  DateTime?
+  decisionStartedAt     DateTime?
   /// Set when this ride is absorbed into another car via addRiderToCar
   /// (Phase 2d): the request ride is closed (CANCELLED,
   /// MERGED_INTO_ANOTHER_RIDE) and points at the anchor ride it joined.
   /// How a driver took this request (2026-11-25, for analysis): "POPUP"
   /// (the offer pop-up), "LIST" (Requests near you / the trip's add list),
   /// "BOARD" (the request board tab). Null: an older app, or not taken.
-  acceptedVia        String?            @db.VarChar(10)
-  mergedIntoRideId   String?
+  acceptedVia           String?            @db.VarChar(10)
+  mergedIntoRideId      String?
   /// Exact pickup/drop-off pins (2026-10 "exact pins"). All nullable: a ride
   /// from an app build that predates them has none, and everything falls
   /// back to the zone centre exactly as before. The zone ids above are still
@@ -459,40 +461,53 @@ model Ride {
   /// dispatch, eligibility, fares and shared matching never see a difference.
   /// Coordinates are private: only the rider, their assigned driver and
   /// admins ever receive them (see routes/ridePins.ts).
-  pickupLat          Float?
-  pickupLng          Float?
+  pickupLat             Float?
+  pickupLng             Float?
   /// Server-derived display name ("Balme Library", "Near Volta Hall").
-  pickupLabel        String?            @db.VarChar(120)
+  pickupLabel           String?            @db.VarChar(120)
   /// The campus Place the rider chose, when they chose one (not a pin).
-  pickupPlaceId      String?
-  dropoffLat         Float?
-  dropoffLng         Float?
-  dropoffLabel       String?            @db.VarChar(120)
-  dropoffPlaceId     String?
+  pickupPlaceId         String?
+  dropoffLat            Float?
+  dropoffLng            Float?
+  dropoffLabel          String?            @db.VarChar(120)
+  dropoffPlaceId        String?
   /// Optional rider note for the driver ("At the main gate, blue shirt").
-  pickupNote         String?            @db.VarChar(140)
+  pickupNote            String?            @db.VarChar(140)
   /// A review demo ride (services/reviewDemo): only demo accounts ever see,
   /// take or are matched to it; left out of admin lists and stats.
-  isReviewDemo       Boolean            @default(false)
+  isReviewDemo          Boolean            @default(false)
   /// Scheduled or live (2026-11-27, for analysis): LIVE (asked for now),
   /// SCHEDULED (a scheduled car that started as a trip, scheduledCarId), or
   /// SCHEDULED_TO_LIVE (a scheduled seat that became a live request).
-  booking            RideBooking        @default(LIVE)
-  scheduledCarId     String?
+  booking               RideBooking        @default(LIVE)
+  scheduledCarId        String?
   /// Fill moving cars first (2026-11-28, services/ride/movingFirst.ts): what
   /// the moving-car step did with this request — NONE, AUTO_ADDED, OFFERED
   /// (an exclusive offer; accepted or still open), DECLINED, EXPIRED, UNDONE.
   /// Null: the step never ran (older rows, Ride alone, the step off).
-  movingStep         String?            @db.VarChar(12)
+  movingStep            String?            @db.VarChar(12)
   /// While offered to one moving car only: that driver, and until when.
   /// Nobody else sees or can take the request before then.
-  movingHoldDriverId String?
-  movingHoldUntil    DateTime?
+  movingHoldDriverId    String?
+  movingHoldUntil       DateTime?
   /// The route the request would add to that car (metres), for analysis.
-  movingDetourMeters Int?
+  movingDetourMeters    Int?
+  /// Next trip (2026-12-01, services/ride/nextTrip.ts): no free driver and no
+  /// car with space, so it was offered to a busy driver as their next trip.
+  /// While offered: that driver and until when (others can still take it).
+  nextTripOfferDriverId String?
+  nextTripOfferUntil    DateTime?
+  /// Accepted: queued on this driver (the ride stays REQUESTED, no driver yet,
+  /// and never runs out), until their current trip ends and it becomes theirs.
+  /// Kept after it starts (acceptedVia "next_trip"); cleared if it goes back to search.
+  nextTripDriverId      String?
+  nextTripQueuedAt      DateTime?
+  /// The pickup estimate when it was queued (minutes), for analysis.
+  nextTripEtaMin        Int?
 
   rider            User              @relation("RiderRides", fields: [riderId], references: [id], onDelete: Restrict)
   driver           User?             @relation("DriverRides", fields: [driverId], references: [id], onDelete: Restrict)
+  nextTripDriver   User?             @relation("NextTripRides", fields: [nextTripDriverId], references: [id], onDelete: SetNull)
   pickupZone       Zone              @relation("PickupZone", fields: [pickupZoneId], references: [id], onDelete: Restrict)
   dropoffZone      Zone              @relation("DropoffZone", fields: [dropoffZoneId], references: [id], onDelete: Restrict)
   passengers       RidePassenger[]
@@ -516,6 +531,7 @@ model Ride {
   @@index([pickupZoneId])
   @@index([mergedIntoRideId])
   @@index([scheduledCarId])
+  @@index([nextTripDriverId])
 }
 
 /// One driver cancelling one rider's pickup before it happened ("Cancel
@@ -548,72 +564,72 @@ model DriverCancellation {
 }
 
 model RidePassenger {
-  id             String          @id @default(cuid())
-  rideId         String
-  riderId        String
-  pickupZoneId   String
-  dropoffZoneId  String
+  id                  String          @id @default(cuid())
+  rideId              String
+  riderId             String
+  pickupZoneId        String
+  dropoffZoneId       String
   /// Fare charged in pesewas — null until computed
-  fareCharged    Int?
+  fareCharged         Int?
   /// Price-locked fare in pesewas, set at join-time and ratcheted downward
   /// only as occupancy increases; frozen permanently once the ride departs
-  lockedFare     Int?
+  lockedFare          Int?
   /// Seats this booking takes (Shared 1-3: the rider and friends) or people
   /// in it (Ride alone 1-4), @rida/shared rides/seats.ts. One fare for all.
-  seats          Int             @default(1)
-  status         PassengerStatus @default(WAITING)
+  seats               Int             @default(1)
+  status              PassengerStatus @default(WAITING)
   /// When the driver reached this rider's pickup (WAITING -> ARRIVED). Starts
   /// the rider's wait timer; "rider didn't show" unlocks 3 minutes after it.
-  arrivedAt      DateTime?
+  arrivedAt           DateTime?
   /// Set when the driver cancelled this seat because the rider didn't show.
-  noShowAt       DateTime?
+  noShowAt            DateTime?
   /// The pickup wait (2026-11-25, services/ride/waitFee.ts). Started by the
   /// driver's "arrived" only when their GPS is within 100 m of this pickup
   /// (and their app knows the wait fee); null otherwise: no timer, no fee.
-  waitStartedAt  DateTime?
+  waitStartedAt       DateTime?
   /// End of the free wait (waitStartedAt + the free-wait setting then).
-  freeWaitEndsAt DateTime?
+  freeWaitEndsAt      DateTime?
   /// The wait fee (pesewas, the setting then) if the rider isn't picked up
   /// by freeWaitEndsAt. Owed only if the rider was warned in time
   /// (riderWarnedAt <= freeWaitEndsAt).
-  waitFeeAmount  Int?
+  waitFeeAmount       Int?
   /// When the rider was warned about the free wait: the arrival push was
   /// accepted, or their app already shows the wait timer. Null: no fee.
-  riderWarnedAt  DateTime?
+  riderWarnedAt       DateTime?
   /// The wait fee actually charged, stamped at pickup. It is INCLUDED in
   /// lockedFare (and so fareCharged); this column records the part that was
   /// the fee (admin: wait fees per day).
-  waitFee        Int?
+  waitFee             Int?
   /// When "rider didn't show" opens (wait start + the no-show setting); for
   /// an arrival without a timer from an older driver app, arrival + it.
-  noShowOpensAt  DateTime?
+  noShowOpensAt       DateTime?
   /// When the driver marked this rider picked up / dropped off. "Undo" is
   /// taken only shortly after (UNDO_ACCEPTED_FOR_MS); cleared by an undo.
-  pickedUpAt     DateTime?
-  droppedOffAt   DateTime?
+  pickedUpAt          DateTime?
+  droppedOffAt        DateTime?
   /// Set at join time; the stable ascending sort key for the driver's
   /// per-passenger list so first-added stays on top and order never shifts
   /// on a status change.
-  createdAt      DateTime        @default(now())
+  createdAt           DateTime        @default(now())
   /// This rider's own exact pins (copied from their request ride when they
   /// join a car). Same meaning and privacy as the Ride columns.
-  pickupLat      Float?
-  pickupLng      Float?
-  pickupLabel    String?         @db.VarChar(120)
-  pickupPlaceId  String?
-  dropoffLat     Float?
-  dropoffLng     Float?
-  dropoffLabel   String?         @db.VarChar(120)
-  dropoffPlaceId String?
-  pickupNote     String?         @db.VarChar(140)
+  pickupLat           Float?
+  pickupLng           Float?
+  pickupLabel         String?         @db.VarChar(120)
+  pickupPlaceId       String?
+  dropoffLat          Float?
+  dropoffLng          Float?
+  dropoffLabel        String?         @db.VarChar(120)
+  dropoffPlaceId      String?
+  pickupNote          String?         @db.VarChar(140)
   /// Auto-added to a moving car (services/ride/movingFirst.ts): the driver
   /// may undo it until then, without penalty.
-  autoAddUndoUntil   DateTime?
+  autoAddUndoUntil    DateTime?
   /// The driver undid the auto-add: the rider's request searching again (the
   /// rider app follows it, as for a driver-cancel rebook).
   undoneRequestRideId String?
   /// Joined a car already on its way (moving-car step): the pickup estimate then, in minutes.
-  movingJoinEtaMin   Int?
+  movingJoinEtaMin    Int?
 
   ride        Ride @relation(fields: [rideId], references: [id], onDelete: Cascade)
   rider       User @relation(fields: [riderId], references: [id], onDelete: Restrict)
@@ -1201,16 +1217,16 @@ model DriverPaystackPayment {
 /// enforcement off, and the Paystack fee from PAYSTACK_FEE_PERCENT /
 /// PAYSTACK_FEE_CAP_GHS (0 and no cap when unset).
 model CommissionSetting {
-  id                 String   @id @default("commission")
-  debtLimitPesewas   Int      @default(10000)
-  warningPercent     Int      @default(80)
+  id                 String    @id @default("commission")
+  debtLimitPesewas   Int       @default(10000)
+  warningPercent     Int       @default(80)
   /// Off: commission still piles up, but no driver is ever refused going online.
-  enforcementEnabled Boolean  @default(false)
+  enforcementEnabled Boolean   @default(false)
   /// Paystack's fee in basis points (195 = 1.95%).
-  feeBps             Int      @default(0)
+  feeBps             Int       @default(0)
   /// Paystack's fee cap in pesewas; null = no cap.
   feeCapPesewas      Int?
-  updatedAt          DateTime @updatedAt
+  updatedAt          DateTime  @updatedAt
   /// User.id of the admin who last changed it.
   updatedBy          String?
   /// CampusRide's share of each completed fare, basis points (1500 = 15%).
@@ -1231,19 +1247,19 @@ model CommissionSetting {
 /// part of the commission balance. Never edited; a mistake is removed with
 /// a reason (removedAt), which keeps the row for the record.
 model DriverTopUp {
-  id            String        @id @default(cuid())
+  id            String      @id @default(cuid())
   driverUserId  String
   amountPesewas Int
   /// The Accra day it was for (midnight UTC = Accra).
   paidOn        DateTime
   method        TopUpMethod
-  note          String?       @db.VarChar(500)
+  note          String?     @db.VarChar(500)
   /// User.id of the admin who recorded it. Plain column, like AdminAuditLog.actor.
   recordedBy    String
-  createdAt     DateTime      @default(now())
+  createdAt     DateTime    @default(now())
   removedAt     DateTime?
   removedBy     String?
-  removedReason String?       @db.VarChar(500)
+  removedReason String?     @db.VarChar(500)
 
   driver User @relation("DriverTopUps", fields: [driverUserId], references: [id], onDelete: Restrict)
 
@@ -1360,6 +1376,10 @@ model DispatchSetting {
   /// "Auto-add riders on my way" for drivers who haven't chosen. Off by
   /// default (2026-11-28): they get the 20 s exclusive offer instead.
   autoAddDefault      Boolean  @default(false)
+  /// Next trip offers (2026-12-01): a request no free driver or car with space
+  /// can take is offered to the closest busy driver as their next trip.
+  /// OFF by default: turned on once driver and rider apps that show it are out.
+  nextTripEnabled     Boolean  @default(false)
   updatedAt           DateTime @updatedAt
   /// User.id of the admin who last changed it.
   updatedBy           String?
@@ -1427,44 +1447,44 @@ model ScheduledCar {
 }
 
 model ScheduledBooking {
-  id              String                 @id @default(cuid())
-  carId           String
-  riderId         String
+  id               String                 @id @default(cuid())
+  carId            String
+  riderId          String
   /// The car's slot, copied (per-day admin counts, the rider's card).
-  arriveBy        DateTime
+  arriveBy         DateTime
   /// 1-3 seats, one fare for all (the price shown, locked like a live booking).
-  seats           Int                    @default(1)
-  lockedFare      Int
-  status          ScheduledBookingStatus @default(BOOKED)
-  pickupZoneId    String
-  dropoffZoneId   String
-  pickupLat       Float?
-  pickupLng       Float?
-  pickupLabel     String?                @db.VarChar(120)
-  pickupPlaceId   String?
-  dropoffLat      Float?
-  dropoffLng      Float?
-  dropoffLabel    String?                @db.VarChar(120)
-  dropoffPlaceId  String?
-  pickupNote      String?                @db.VarChar(140)
-  createdAt       DateTime               @default(now())
-  cancelledAt     DateTime?
+  seats            Int                    @default(1)
+  lockedFare       Int
+  status           ScheduledBookingStatus @default(BOOKED)
+  pickupZoneId     String
+  dropoffZoneId    String
+  pickupLat        Float?
+  pickupLng        Float?
+  pickupLabel      String?                @db.VarChar(120)
+  pickupPlaceId    String?
+  dropoffLat       Float?
+  dropoffLng       Float?
+  dropoffLabel     String?                @db.VarChar(120)
+  dropoffPlaceId   String?
+  pickupNote       String?                @db.VarChar(140)
+  createdAt        DateTime               @default(now())
+  cancelledAt      DateTime?
   /// Cancelled after the free-cancel time (a strike).
-  lateCancel      Boolean                @default(false)
+  lateCancel       Boolean                @default(false)
   /// Why the rider cancelled (@rida/shared SCHEDULED_CANCEL_REASONS) and their note with "Other".
-  cancelReason    String?                @db.VarChar(30)
-  cancelNote      String?                @db.VarChar(200)
+  cancelReason     String?                @db.VarChar(30)
+  cancelNote       String?                @db.VarChar(200)
   /// The "be ready" reminder push, and the rider's "I'm coming".
-  remindedAt      DateTime?
+  remindedAt       DateTime?
   /// The 30-minute "Your CampusRide is coming at …" heads-up (sent once, never reset).
   pickupRemindedAt DateTime?
-  comingAt        DateTime?
+  comingAt         DateTime?
   /// The trip (STARTED) or live request (LIVE) it became, and its seat on the trip.
-  rideId          String?
-  ridePassengerId String?                @unique
-  liveAt          DateTime?
+  rideId           String?
+  ridePassengerId  String?                @unique
+  liveAt           DateTime?
   /// The driver marked this rider as not at the pickup (a strike).
-  noShowAt        DateTime?
+  noShowAt         DateTime?
 
   car   ScheduledCar @relation(fields: [carId], references: [id], onDelete: Cascade)
   rider User         @relation(fields: [riderId], references: [id], onDelete: Cascade)
@@ -1599,19 +1619,19 @@ model PortalSession {
 /// A money account the finance pages track: "Main account", "Operations
 /// float", and any an admin adds. Its first entry is its opening balance.
 model FinanceAccount {
-  id          String   @id @default(cuid())
-  name        String   @unique @db.VarChar(60)
+  id        String   @id @default(cuid())
+  name      String   @unique @db.VarChar(60)
   /// Who holds it, in words ("Owner", "Bill, GCB").
-  holder      String   @db.VarChar(120)
-  createdAt   DateTime @default(now())
+  holder    String   @db.VarChar(120)
+  createdAt DateTime @default(now())
   /// User.id of the admin who added it (null for the two the migration adds).
-  createdBy   String?
+  createdBy String?
   /// Order on the page.
-  position    Int      @default(0)
+  position  Int      @default(0)
 
-  entries   FinanceEntry[]        @relation("FinanceEntryAccount")
-  transfersIn FinanceEntry[]      @relation("FinanceEntryToAccount")
-  checks    FinanceBalanceCheck[]
+  entries     FinanceEntry[]        @relation("FinanceEntryAccount")
+  transfersIn FinanceEntry[]        @relation("FinanceEntryToAccount")
+  checks      FinanceBalanceCheck[]
 }
 
 enum FinanceEntryType {
@@ -1680,12 +1700,12 @@ model FinanceEntry {
   createdByKind          String           @db.VarChar(10)
   createdByName          String           @db.VarChar(60)
 
-  account   FinanceAccount        @relation("FinanceEntryAccount", fields: [accountId], references: [id], onDelete: Restrict)
-  toAccount FinanceAccount?       @relation("FinanceEntryToAccount", fields: [toAccountId], references: [id], onDelete: Restrict)
-  corrects  FinanceEntry?         @relation("FinanceCorrection", fields: [correctsId], references: [id], onDelete: Restrict)
-  corrections FinanceEntry[]      @relation("FinanceCorrection")
-  checks    FinanceBalanceCheck[]
-  files     FinanceFile[]
+  account     FinanceAccount        @relation("FinanceEntryAccount", fields: [accountId], references: [id], onDelete: Restrict)
+  toAccount   FinanceAccount?       @relation("FinanceEntryToAccount", fields: [toAccountId], references: [id], onDelete: Restrict)
+  corrects    FinanceEntry?         @relation("FinanceCorrection", fields: [correctsId], references: [id], onDelete: Restrict)
+  corrections FinanceEntry[]        @relation("FinanceCorrection")
+  checks      FinanceBalanceCheck[]
+  files       FinanceFile[]
 
   @@index([occurredAt])
   @@index([accountId])
@@ -1696,14 +1716,14 @@ model FinanceEntry {
 /// what the books say it should be, and the difference (typed − expected:
 /// negative = missing, positive = extra). Written once with the entry.
 model FinanceBalanceCheck {
-  id               String   @id @default(cuid())
+  id               String @id @default(cuid())
   entryId          String
   accountId        String
   typedPesewas     Int
   expectedPesewas  Int
   diffPesewas      Int
   /// The screenshot of that balance.
-  screenshotFileId String   @unique
+  screenshotFileId String @unique
 
   entry      FinanceEntry   @relation(fields: [entryId], references: [id], onDelete: Restrict)
   account    FinanceAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
@@ -1744,13 +1764,13 @@ model FinanceFile {
 /// Who gets the SMS when an entry is submitted (Settings → Finance alerts).
 /// One row, id "finance-alerts"; no row = the defaults.
 model FinanceAlertSetting {
-  id         String   @id @default("finance-alerts")
+  id          String   @id @default("finance-alerts")
   /// Every ADMIN account on ADMIN_PHONE_ALLOWLIST.
-  admins     Boolean  @default(true)
+  admins      Boolean  @default(true)
   /// Every active INVESTOR portal user.
-  investors  Boolean  @default(true)
+  investors   Boolean  @default(true)
   /// More numbers (canonical +233…).
   extraPhones String[] @default([])
-  updatedAt  DateTime @updatedAt
-  updatedBy  String?
+  updatedAt   DateTime @updatedAt
+  updatedBy   String?
 }

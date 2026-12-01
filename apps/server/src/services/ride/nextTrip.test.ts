@@ -1,0 +1,433 @@
+/**
+ * Next trip offers (services/ride/nextTrip.ts): when no driver is free and
+ * no car has space, a request is offered to the closest busy driver (by
+ * where their current trip ends) as their next trip, then the next closest;
+ * accepted, it is queued and starts the moment their current trip ends.
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import Fastify, { type FastifyInstance } from "fastify";
+import type { Zone } from "@prisma/client";
+
+const push = vi.hoisted(() => ({ sent: [] as Array<{ kind: string; userIds: readonly string[] }> }));
+vi.mock("../push/pushService", async (original) => ({
+  ...(await original<typeof import("../push/pushService")>()),
+  isPushEnabled: () => true,
+  sendPush: vi.fn(async (_p: unknown, input: { kind: string; userIds: readonly string[] }) => {
+    push.sent.push({ kind: input.kind, userIds: input.userIds });
+    return 1;
+  }),
+}));
+
+import { prisma } from "../../db/prisma";
+import { signAccessToken } from "../auth/tokens";
+import { createTestDriver, createTestUser, getThreeTestZones } from "./testFixtures";
+import { broadcastRide, claimIfOpen } from "./dispatch";
+import {
+  acceptNextTrip,
+  expireNextTripOffer,
+  hasQueuedNextTrip,
+  markNextTripAppForTests,
+  resetNextTripForTests,
+  sweepNextTrips,
+} from "./nextTrip";
+import { carsThatFitRequest, requestsForDriver } from "./requestFit";
+import { processTimeouts } from "./timeouts";
+import { searchStatusOf } from "./searchStatus";
+import { setNextTripForTests } from "./searchWindow";
+import { registerDriverRoutes } from "../../routes/driver";
+import { registerRideRoutes } from "../../routes/rides";
+import { registerAdminDispatchRoutes } from "../../routes/adminDispatch";
+import { registerAdminDashboardRoutes } from "../../routes/adminDashboard";
+import { registerAdminRoutes } from "../../routes/admin";
+
+let zones: { pickup: Zone; adjacent: Zone; distant: Zone };
+const users: string[] = [];
+let app: FastifyInstance;
+
+/** Points on campus: the pickup's zone centre is the reference; SOUTH is far from it. */
+const NORTH = { latitude: 5.664, longitude: -0.183 };
+const SOUTH = { latitude: 5.643, longitude: -0.19 };
+
+const auth = (id: string, role: "DRIVER" | "RIDER" | "ADMIN") => ({ authorization: `Bearer ${signAccessToken({ userId: id, role })}` });
+const reload = (id: string) => prisma.ride.findUniqueOrThrow({ where: { id }, include: { passengers: true } });
+const near = () => ({ latitude: zones.pickup.latitude + 0.0004, longitude: zones.pickup.longitude });
+
+async function rider() {
+  const u = await createTestUser("RIDER");
+  users.push(u.id);
+  return u;
+}
+
+/** A live driver whose app shows next trips, at `at` (default: the pickup zone). */
+async function driver(at?: { latitude: number; longitude: number }, opts: { app?: boolean } = {}) {
+  const { user } = await createTestDriver({ isOnline: true, isApproved: true, currentZoneId: zones.pickup.id });
+  const p = at ?? { latitude: zones.pickup.latitude, longitude: zones.pickup.longitude };
+  await prisma.driver.update({ where: { userId: user.id }, data: { lastLat: p.latitude, lastLng: p.longitude } });
+  if (opts.app !== false) markNextTripAppForTests(user.id);
+  users.push(user.id);
+  return user;
+}
+
+/**
+ * The driver's current trip, ending at `to`: a Ride alone trip under way
+ * (default), or a Shared car with `seats` taken (4: full).
+ */
+async function currentTrip(
+  driverId: string,
+  opts: { to: { latitude: number; longitude: number }; type?: "LONE" | "SHARED"; seats?: number; status?: "MATCHED" | "IN_PROGRESS" },
+) {
+  const r = await rider();
+  const status = opts.status ?? "IN_PROGRESS";
+  const seats = opts.seats ?? 1;
+  return prisma.ride.create({
+    data: {
+      riderId: r.id,
+      driverId,
+      type: opts.type ?? "LONE",
+      status,
+      matchedAt: new Date(),
+      departedAt: status === "IN_PROGRESS" ? new Date() : null,
+      pickupZoneId: zones.pickup.id,
+      dropoffZoneId: zones.adjacent.id,
+      occupancy: seats,
+      pickupLat: zones.pickup.latitude,
+      pickupLng: zones.pickup.longitude,
+      dropoffLat: opts.to.latitude,
+      dropoffLng: opts.to.longitude,
+      passengers: {
+        create: {
+          riderId: r.id,
+          pickupZoneId: zones.pickup.id,
+          dropoffZoneId: zones.adjacent.id,
+          status: status === "IN_PROGRESS" ? "PICKED_UP" : "WAITING",
+          lockedFare: 700,
+          seats,
+          pickupLat: zones.pickup.latitude,
+          pickupLng: zones.pickup.longitude,
+          dropoffLat: opts.to.latitude,
+          dropoffLng: opts.to.longitude,
+        },
+      },
+    },
+    include: { passengers: true },
+  });
+}
+
+/** A new live request near the pickup zone's centre, going north (not yet broadcast). */
+async function request(opts: { type?: "LONE" | "SHARED" } = {}) {
+  const r = await rider();
+  const pickup = near();
+  return prisma.ride.create({
+    data: {
+      riderId: r.id,
+      type: opts.type ?? "SHARED",
+      status: "REQUESTED",
+      broadcastStartedAt: new Date(),
+      pickupZoneId: zones.pickup.id,
+      dropoffZoneId: zones.adjacent.id,
+      pickupLat: pickup.latitude,
+      pickupLng: pickup.longitude,
+      dropoffLat: NORTH.latitude,
+      dropoffLng: NORTH.longitude,
+      passengers: {
+        create: {
+          riderId: r.id,
+          pickupZoneId: zones.pickup.id,
+          dropoffZoneId: zones.adjacent.id,
+          status: "WAITING",
+          lockedFare: 700,
+          pickupLat: pickup.latitude,
+          pickupLng: pickup.longitude,
+          dropoffLat: NORTH.latitude,
+          dropoffLng: NORTH.longitude,
+        },
+      },
+    },
+  });
+}
+
+/** A busy driver whose trip ends next to the pickup, with `req` offered and accepted as their next trip. */
+async function queuedOn(type: "LONE" | "SHARED" = "SHARED") {
+  const d = await driver();
+  const trip = await currentTrip(d.id, { to: near() });
+  const req = await request({ type });
+  await broadcastRide(prisma, req.id);
+  expect((await reload(req.id)).nextTripOfferDriverId).toBe(d.id);
+  const accept = await app.inject({ method: "POST", url: `/rides/${req.id}/next-trip/accept`, headers: auth(d.id, "DRIVER"), payload: {} });
+  expect(accept.statusCode).toBe(200);
+  return { d, trip, req, accept: accept.json() };
+}
+
+beforeAll(async () => {
+  zones = await getThreeTestZones();
+  app = Fastify();
+  registerDriverRoutes(app, prisma);
+  registerRideRoutes(app, prisma);
+  registerAdminDispatchRoutes(app, prisma);
+  registerAdminDashboardRoutes(app, prisma);
+  registerAdminRoutes(app, prisma);
+  await app.ready();
+});
+
+beforeEach(async () => {
+  setNextTripForTests(true);
+  resetNextTripForTests();
+  push.sent = [];
+  // "No driver is free" must mean none on campus: every other driver goes offline.
+  await prisma.driver.updateMany({ data: { isOnline: false } });
+});
+
+afterAll(async () => {
+  setNextTripForTests(false);
+  resetNextTripForTests();
+  await prisma.ride.deleteMany({ where: { OR: [{ riderId: { in: users } }, { driverId: { in: users } }, { nextTripDriverId: { in: users } }] } });
+  await prisma.dispatchSetting.deleteMany({});
+  await prisma.adminAuditLog.deleteMany({ where: { actor: { in: users } } });
+  await prisma.driver.deleteMany({ where: { userId: { in: users } } });
+  await prisma.user.deleteMany({ where: { id: { in: users } } });
+  await app.close();
+});
+
+describe("fallback only", () => {
+  it("a free driver gets the request as usual: no next-trip offer", async () => {
+    const busy = await driver();
+    await currentTrip(busy.id, { to: near() });
+    const free = await driver();
+    const req = await request();
+    const offered = await broadcastRide(prisma, req.id);
+    expect(offered.map((d) => d.userId)).toContain(free.id);
+    expect(await reload(req.id)).toMatchObject({ nextTripOfferDriverId: null, nextTripDriverId: null });
+  });
+
+  it("a Shared car with space gets a Shared request as usual: no next-trip offer", async () => {
+    const roomy = await driver();
+    await currentTrip(roomy.id, { to: NORTH, type: "SHARED", status: "MATCHED" });
+    const busy = await driver();
+    await currentTrip(busy.id, { to: near() });
+    const req = await request({ type: "SHARED" });
+    const offered = await broadcastRide(prisma, req.id);
+    expect(offered.map((d) => d.userId)).toEqual([roomy.id]);
+    expect((await reload(req.id)).nextTripOfferDriverId).toBeNull();
+  });
+
+  it.each(["LONE", "SHARED"] as const)("%s request, nobody free and no space: offered to a busy driver as their next trip", async (type) => {
+    const busy = await driver();
+    // A full Shared car: no space for anyone.
+    await currentTrip(busy.id, { to: near(), type: "SHARED", seats: 4 });
+    const req = await request({ type });
+    expect(await broadcastRide(prisma, req.id)).toEqual([]);
+    const held = await reload(req.id);
+    expect(held.nextTripOfferDriverId).toBe(busy.id);
+    expect(held.nextTripOfferUntil!.getTime()).toBeGreaterThan(Date.now());
+    // Free drivers could still take it: it stays open.
+    expect(held).toMatchObject({ status: "REQUESTED", driverId: null, nextTripDriverId: null });
+    await vi.waitFor(() => expect(push.sent.some((p) => p.kind === "NEXT_TRIP_OFFER" && p.userIds.includes(busy.id))).toBe(true));
+  });
+
+  it("switched off (the default): nobody is offered a next trip", async () => {
+    setNextTripForTests(false);
+    const busy = await driver();
+    await currentTrip(busy.id, { to: near() });
+    const req = await request();
+    await broadcastRide(prisma, req.id);
+    expect((await reload(req.id)).nextTripOfferDriverId).toBeNull();
+  });
+
+  it("a driver whose app can't show next trips is never offered one", async () => {
+    const old = await driver(undefined, { app: false });
+    await currentTrip(old.id, { to: near() });
+    const req = await request();
+    await broadcastRide(prisma, req.id);
+    expect((await reload(req.id)).nextTripOfferDriverId).toBeNull();
+  });
+});
+
+describe("closest busy driver first", () => {
+  it("measured from where the current trip ends, not where the driver is; declined or run out → the next closest", async () => {
+    // At the pickup now, but their trip ends far south.
+    const herePastSouth = await driver();
+    await currentTrip(herePastSouth.id, { to: SOUTH });
+    // Far south now, but their trip ends right by the pickup.
+    const endsNear = await driver(SOUTH);
+    await currentTrip(endsNear.id, { to: near() });
+    // Ends in between.
+    const middle = await driver();
+    await currentTrip(middle.id, { to: { latitude: (SOUTH.latitude + zones.pickup.latitude) / 2 + 0.004, longitude: zones.pickup.longitude } });
+
+    const req = await request();
+    await broadcastRide(prisma, req.id);
+    expect((await reload(req.id)).nextTripOfferDriverId).toBe(endsNear.id);
+
+    // Declined: the next closest at once.
+    const no = await app.inject({ method: "POST", url: `/rides/${req.id}/reject`, headers: auth(endsNear.id, "DRIVER"), payload: { reason: "DECLINED" } });
+    expect(no.statusCode).toBe(200);
+    await vi.waitFor(async () => expect((await reload(req.id)).nextTripOfferDriverId).toBe(middle.id));
+
+    // Run out with no answer: the next.
+    expect(await expireNextTripOffer(prisma, req.id, middle.id)).toBe(false); // not yet
+    expect(await expireNextTripOffer(prisma, req.id, middle.id, new Date(Date.now() + 60_000))).toBe(true);
+    expect((await reload(req.id)).nextTripOfferDriverId).toBe(herePastSouth.id);
+  });
+});
+
+describe("queued", () => {
+  it("accepting queues it: hidden from other drivers, never runs out, the rider sees the estimate", async () => {
+    const { d, req, accept } = await queuedOn();
+    expect(accept.queued).toMatchObject({ rideId: req.id, pickupName: expect.any(String), farePesewas: 700 });
+    expect(accept.queued.minutesToPickup).toBeGreaterThanOrEqual(1);
+    const row = await reload(req.id);
+    expect(row).toMatchObject({ status: "REQUESTED", driverId: null, nextTripDriverId: d.id, nextTripOfferDriverId: null });
+    expect(row.nextTripQueuedAt).not.toBeNull();
+
+    // Another driver comes free: it isn't theirs to see or take.
+    const other = await driver();
+    expect((await requestsForDriver(prisma, other.id)).map((r) => r.id)).not.toContain(req.id);
+    expect(await claimIfOpen(prisma, req.id, other.id)).toBeNull();
+
+    // Its search window passes: still queued.
+    await processTimeouts(prisma, new Date(Date.now() + 60 * 60_000), { rideIds: [req.id] });
+    expect((await reload(req.id)).status).toBe("REQUESTED");
+
+    const status = await searchStatusOf(prisma, req.id);
+    expect(status?.status.nextTrip?.minutesToPickup).toBeGreaterThanOrEqual(1);
+
+    const state = (await app.inject({ method: "GET", url: "/driver/next-trip", headers: auth(d.id, "DRIVER") })).json();
+    expect(state).toMatchObject({ offer: null, queued: { rideId: req.id } });
+  });
+
+  it("one queued next trip per driver: no further offers, and a second accept is refused", async () => {
+    const { d } = await queuedOn();
+    expect(await hasQueuedNextTrip(prisma, d.id)).toBe(true);
+    const second = await request();
+    await broadcastRide(prisma, second.id);
+    expect((await reload(second.id)).nextTripOfferDriverId).toBeNull();
+
+    // Even holding an offer somehow, the accept refuses a second one.
+    await prisma.ride.update({ where: { id: second.id }, data: { nextTripOfferDriverId: d.id, nextTripOfferUntil: new Date(Date.now() + 20_000) } });
+    const res = await app.inject({ method: "POST", url: `/rides/${second.id}/next-trip/accept`, headers: auth(d.id, "DRIVER"), payload: {} });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe("NEXT_TRIP_ALREADY_QUEUED");
+    expect((await reload(second.id)).nextTripDriverId).toBeNull();
+  });
+
+  it("no new Shared riders join the current car once a next trip is queued", async () => {
+    // A Shared car with space; nobody free; the next trip queued on it directly.
+    const d = await driver();
+    const car = await currentTrip(d.id, { to: NORTH, type: "SHARED", status: "MATCHED" });
+    const queued = await request({ type: "LONE" });
+    await prisma.ride.update({ where: { id: queued.id }, data: { nextTripDriverId: d.id, nextTripQueuedAt: new Date() } });
+
+    const fits = await request({ type: "SHARED" });
+    expect(await carsThatFitRequest(prisma, { ...fits, passengers: [] })).not.toContain(d.id);
+    expect(await requestsForDriver(prisma, d.id)).toEqual([]);
+    const add = await app.inject({ method: "POST", url: `/rides/${car.id}/add-passenger`, headers: auth(d.id, "DRIVER"), payload: { requestRideId: fits.id } });
+    expect(add.statusCode).toBe(409);
+    expect(add.json().code).toBe("NEXT_TRIP_QUEUED");
+    expect((await reload(fits.id)).status).toBe("REQUESTED");
+    const fill = (await app.inject({ method: "GET", url: `/rides/${car.id}/fill-suggestions`, headers: auth(d.id, "DRIVER") })).json();
+    expect(fill.suggestions).toEqual([]);
+  });
+
+  it("the rider cancels for free (no strike) and the driver is free of it", async () => {
+    const { d, req } = await queuedOn();
+    const res = await app.inject({ method: "POST", url: `/rides/${req.id}/cancel`, headers: auth(req.riderId, "RIDER"), payload: {} });
+    expect(res.statusCode).toBe(200);
+    expect(await reload(req.id)).toMatchObject({ status: "CANCELLED", cancelReason: "RIDER_CANCELLED" });
+    expect(await prisma.scheduleStrike.count({ where: { riderId: req.riderId } })).toBe(0);
+    expect(await hasQueuedNextTrip(prisma, d.id)).toBe(false);
+    expect((await app.inject({ method: "GET", url: "/driver/next-trip", headers: auth(d.id, "DRIVER") })).json()).toEqual({ offer: null, queued: null });
+  });
+
+  it("given back: normal search again (a fresh window), never offered to that driver again — the next busy driver is", async () => {
+    const { d, req } = await queuedOn();
+    const nextBusy = await driver();
+    await currentTrip(nextBusy.id, { to: SOUTH });
+    const before = (await reload(req.id)).broadcastStartedAt!;
+    await new Promise((r) => setTimeout(r, 5));
+
+    const res = await app.inject({ method: "POST", url: `/rides/${req.id}/next-trip/give-back`, headers: auth(d.id, "DRIVER"), payload: {} });
+    expect(res.statusCode).toBe(200);
+    const row = await reload(req.id);
+    expect(row).toMatchObject({ status: "REQUESTED", driverId: null, nextTripDriverId: null, nextTripQueuedAt: null });
+    expect(row.broadcastStartedAt!.getTime()).toBeGreaterThan(before.getTime());
+    expect(await prisma.rideRejection.findUnique({ where: { rideId_driverUserId: { rideId: req.id, driverUserId: d.id } } })).toMatchObject({ reason: "DECLINED" });
+    expect(row.nextTripOfferDriverId).toBe(nextBusy.id);
+
+    // A driver who comes free now gets it in their list like any request.
+    const free = await driver();
+    expect((await requestsForDriver(prisma, free.id)).map((r) => r.id)).toContain(req.id);
+  });
+});
+
+describe("the next trip starts after the current one", () => {
+  it("the last drop-off completes the trip and the queued request becomes the driver's trip (acceptedVia next_trip)", async () => {
+    const { d, trip, req } = await queuedOn("LONE");
+    const seat = trip.passengers[0]!;
+    const drop = await app.inject({ method: "POST", url: `/rides/${trip.id}/passengers/${seat.id}/dropoff`, headers: auth(d.id, "DRIVER"), payload: {} });
+    expect(drop.statusCode).toBe(200);
+    expect((await reload(trip.id)).status).toBe("COMPLETED");
+    await vi.waitFor(async () => {
+      expect(await reload(req.id)).toMatchObject({ status: "MATCHED", driverId: d.id, acceptedVia: "next_trip", nextTripDriverId: d.id });
+    });
+    expect((await reload(req.id)).matchedAt).not.toBeNull();
+    await vi.waitFor(() => expect(push.sent.some((p) => p.kind === "DRIVER_ASSIGNED" && p.userIds.includes(req.riderId))).toBe(true));
+    expect(await hasQueuedNextTrip(prisma, d.id)).toBe(false);
+  });
+
+  it("the current trip cancelled early: the next trip starts straight away", async () => {
+    const d = await driver();
+    const trip = await currentTrip(d.id, { to: near(), status: "MATCHED" });
+    const req = await request();
+    await broadcastRide(prisma, req.id);
+    await acceptNextTrip(prisma, req.id, d.id);
+
+    const cancel = await app.inject({ method: "POST", url: `/rides/${trip.id}/cancel`, headers: auth(trip.riderId, "RIDER"), payload: {} });
+    expect(cancel.statusCode).toBe(200);
+    await vi.waitFor(async () => expect(await reload(req.id)).toMatchObject({ status: "MATCHED", driverId: d.id, acceptedVia: "next_trip" }));
+  });
+
+  it("the sweep: a missed start happens; a driver gone offline sends it back to search", async () => {
+    const { d, trip, req } = await queuedOn();
+    await prisma.ride.update({ where: { id: trip.id }, data: { status: "COMPLETED", completedAt: new Date() } });
+    await sweepNextTrips(prisma);
+    expect(await reload(req.id)).toMatchObject({ status: "MATCHED", driverId: d.id, acceptedVia: "next_trip" });
+
+    // That driver is on the started trip now and would compete for the next request: off the road for this part.
+    await prisma.driver.updateMany({ data: { isOnline: false } });
+    const second = await queuedOn();
+    await prisma.driver.update({ where: { userId: second.d.id }, data: { isOnline: false } });
+    await sweepNextTrips(prisma);
+    expect(await reload(second.req.id)).toMatchObject({ status: "REQUESTED", nextTripDriverId: null });
+  });
+});
+
+describe("admin", () => {
+  it("Settings → Dispatch: the switch is off by default and saves with an audit row; Live and Rides show queued next trips", async () => {
+    const admin = await createTestUser("RIDER");
+    await prisma.user.update({ where: { id: admin.id }, data: { role: "ADMIN" } });
+    users.push(admin.id);
+
+    await prisma.dispatchSetting.deleteMany({});
+    const before = (await app.inject({ method: "GET", url: "/admin/dispatch-settings", headers: auth(admin.id, "ADMIN") })).json();
+    expect(before.settings.nextTripEnabled).toBe(false);
+    expect(before.defaults.nextTripEnabled).toBe(false);
+    expect(before.nextTrips7d).toEqual({ queued: expect.any(Number), started: expect.any(Number) });
+    const put = await app.inject({
+      method: "PUT",
+      url: "/admin/dispatch-settings",
+      headers: auth(admin.id, "ADMIN"),
+      payload: { searchWindowSeconds: before.settings.searchWindowSeconds, nextTripEnabled: true },
+    });
+    expect(put.statusCode).toBe(200);
+    expect(put.json().settings.nextTripEnabled).toBe(true);
+    expect(await prisma.adminAuditLog.count({ where: { actor: admin.id, action: "dispatch.next_trip" } })).toBe(1);
+
+    const { d, req } = await queuedOn();
+    const live = (await app.inject({ method: "GET", url: "/admin/live", headers: auth(admin.id, "ADMIN") })).json();
+    expect(live.nextTrips).toEqual(expect.arrayContaining([expect.objectContaining({ rideId: req.id, driverUserId: d.id })]));
+    expect(live.drivers.find((x: { userId: string }) => x.userId === d.id)?.nextTripRideId).toBe(req.id);
+
+    const rides = (await app.inject({ method: "GET", url: `/admin/rides?q=${req.id}`, headers: auth(admin.id, "ADMIN") })).json();
+    expect(rides.rides[0]).toMatchObject({ id: req.id, nextTrip: { driverId: d.id }, acceptedVia: null });
+  });
+});

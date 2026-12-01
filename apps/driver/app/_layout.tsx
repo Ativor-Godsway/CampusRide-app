@@ -28,6 +28,7 @@ import "../lib/backgroundLocation";
 import { TripRuntime } from "../lib/tripRuntime";
 import { RiderAddedListener } from "../lib/riderAdded";
 import { RequestsSync } from "../lib/requestsSync";
+import { NextTripHost } from "../lib/nextTrip";
 import { DriverPushNotifications } from "../lib/push";
 import { useDriverTripState } from "../lib/activeTrip";
 
@@ -112,6 +113,8 @@ function RootLayout() {
                 {/* Requests lists follow seat changes, closed requests and reconnects live. */}
                 <RequestsSync />
                 <Stack screenOptions={{ headerShown: false }} />
+                {/* Next trip offers while on a trip (no driver free), over every screen. */}
+                <NextTripHost />
                 {/* An account from before sign-up asked 18+ and the terms: asked once, over every screen. */}
                 <TermsConfirmationGate />
                 {/* Last, so it covers everything else, the terms confirmation included. */}

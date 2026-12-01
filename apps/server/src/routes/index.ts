@@ -12,6 +12,7 @@ import { registerRatingRoutes } from "./ratings";
 import { registerDriverRoutes } from "./driver";
 import { installWaitFeeAppMarker } from "../services/ride/waitFee";
 import { installAutoAddAppMarker } from "../services/ride/movingFirst";
+import { installNextTripAppMarker } from "../services/ride/nextTrip";
 import { registerAdminRoutes } from "./admin";
 import { registerAdminAccountDeletionRoutes } from "./adminAccountDeletion";
 import { registerUssdRoutes } from "./ussd";
@@ -76,6 +77,7 @@ export function registerAllRoutes(
   installWaitFeeAppMarker(app, prisma);
   // A driver whose app can show an auto-added rider with Undo (services/ride/movingFirst.ts).
   installAutoAddAppMarker(app, prisma);
+  installNextTripAppMarker(app);
   // Every change an admin makes goes in the activity log.
   installAdminActionLog(app, prisma);
 

@@ -52,6 +52,7 @@ import { startReviewDemo } from "./services/reviewDemo/simulation";
 import { reviewDemoConfig } from "./services/reviewDemo/config";
 import { scheduleTick } from "./services/scheduled/dispatch";
 import { sweepExpiredHolds } from "./services/ride/movingFirst";
+import { sweepNextTrips } from "./services/ride/nextTrip";
 import { refreshScheduleSettings } from "./services/scheduled/settings";
 
 /** How often scheduled cars are moved along (offers, live requests, reminders, starts). */
@@ -275,6 +276,7 @@ async function bootstrap() {
   const timeoutSweep = setInterval(() => {
     // Fill moving cars first: holds whose own timer was lost (a restart) go to normal dispatch.
     void sweepExpiredHolds(prisma).catch((err) => app.log.warn({ err }, "moving first: hold sweep failed"));
+    void sweepNextTrips(prisma).catch((err) => app.log.warn({ err }, "next trip: sweep failed"));
     processTimeouts(prisma, new Date(), { logger: app.log }).catch((err) => {
       app.log.error({ err }, "processTimeouts failed");
       noteDatabaseError(err, "timeout_sweep");

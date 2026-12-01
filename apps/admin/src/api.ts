@@ -753,6 +753,10 @@ export interface RideRow {
   paymentMethod: string;
   /** Booked ahead or live (redesign; absent from older servers). */
   booking?: "LIVE" | "SCHEDULED";
+  /** How a driver took it: POPUP, LIST, BOARD, AUTO, or "next_trip" (a busy driver's queue). Absent from older servers. */
+  acceptedVia?: string | null;
+  /** Waiting as a busy driver's next trip. Absent from older servers. */
+  nextTrip?: { driverId: string; driverName: string; queuedAt: string } | null;
   waitFeePesewas?: number;
   seats: number;
   fareTotal: number | null;
@@ -799,6 +803,8 @@ export interface LiveDriver {
   plate: string | null;
   status: "WAITING" | "ON_TRIP";
   rideId: string | null;
+  /** The request queued on them as their next trip (absent from older servers). */
+  nextTripRideId?: string | null;
   position: LivePosition | null;
   seenAt: string | null;
   app: { connected: boolean; state: "foreground" | "background" | null } | null;
@@ -827,13 +833,27 @@ export interface LiveTrip {
   stops: Array<{ kind: "pickup" | "dropoff"; latitude: number; longitude: number; label: string; done: boolean }>;
 }
 
+/** A request queued on a busy driver as their next trip. */
+export interface LiveNextTrip {
+  rideId: string;
+  driverUserId: string;
+  driverName: string;
+  riderName: string;
+  type: "LONE" | "SHARED";
+  pickupLabel: string;
+  dropoffLabel: string;
+  queuedAt: string;
+}
+
 export interface Live {
   generatedAt: string;
   boardAt: string;
   drivers: LiveDriver[];
   requests: LiveRequest[];
   trips: LiveTrip[];
-  counts: { online: number; onTrip: number; waitingDrivers: number; ridersWaiting: number; tripsRunning: number };
+  /** Absent from older servers. */
+  nextTrips?: LiveNextTrip[];
+  counts: { online: number; onTrip: number; waitingDrivers: number; ridersWaiting: number; tripsRunning: number; nextTripsQueued?: number };
 }
 
 export const getLive = (token: string) => get<Live>(token, "/admin/live");
@@ -1421,6 +1441,8 @@ export interface DispatchSettings {
     /** Fill moving cars first: the whole step, and drivers' auto-add default. Absent from older servers. */
     movingFirstEnabled?: boolean;
     autoAddDefault?: boolean;
+    /** Next trip offers to busy drivers. Absent from older servers. */
+    nextTripEnabled?: boolean;
     updatedAt: string | null;
     updatedBy: { id: string; name: string } | null;
   };
@@ -1430,11 +1452,16 @@ export interface DispatchSettings {
   offerSeconds?: number;
   /** What the moving-car step did with live Shared requests in the last 7 days. */
   movingSteps7d?: Record<string, number>;
+  /** Next trips in the last 7 days: accepted by a busy driver, and became their trip. */
+  nextTrips7d?: { queued: number; started: number };
 }
 
 export const getDispatchSettings = (token: string) => get<DispatchSettings>(token, "/admin/dispatch-settings");
-export const saveDispatchSettings = (token: string, searchWindowSeconds: number, moving?: { movingFirstEnabled: boolean; autoAddDefault: boolean }) =>
-  request<DispatchSettings>("/admin/dispatch-settings", { method: "PUT", body: JSON.stringify({ searchWindowSeconds, ...(moving ?? {}) }) }, token);
+export const saveDispatchSettings = (
+  token: string,
+  searchWindowSeconds: number,
+  moving?: { movingFirstEnabled: boolean; autoAddDefault: boolean; nextTripEnabled?: boolean },
+) => request<DispatchSettings>("/admin/dispatch-settings", { method: "PUT", body: JSON.stringify({ searchWindowSeconds, ...(moving ?? {}) }) }, token);
 
 // ─── Pickup wait fee (2026-11-25) ───────────────────────────────────────────
 

@@ -22,6 +22,9 @@ import type { SearchScope } from "@rida/shared";
 import { forgetSearch, noteSearchDispatched, noteSearchOfferedTo } from "./searchProgress";
 import { pushSearchStatus } from "./searchStatus";
 import { runMovingCarsFirst } from "./movingFirst";
+import { nextTripClosed, runNextTripFallback, startQueuedNextTrip } from "./nextTrip";
+import { nextTripEnabled } from "./searchWindow";
+import type { NEXT_TRIP_ACCEPTED_VIA } from "@rida/shared";
 
 /**
  * Returns the candidate set of drivers who could be dispatched a ride:
@@ -164,6 +167,8 @@ export function closeOffer(
   void recordOffersClosed(prisma, ride.id, reason, reason === "TAKEN" ? (ride.driverId ?? null) : null);
   // The admin live map stops showing it as waiting.
   noteRequestClosed(ride.id);
+  // A busy driver it was offered to, or queued on, as their next trip hears at once.
+  if (reason !== "TAKEN") void nextTripClosed(prisma, ride.id).catch((err) => logger.warn("next trip: close failed", { rideId: ride.id, err }));
   void prisma.driver
     .findMany({
       where: { isOnline: true, isApproved: true, user: { isReviewDemo: ride.isReviewDemo ?? false } },
@@ -195,6 +200,8 @@ export async function broadcastRide(prisma: PrismaClient, rideId: string) {
     dispatchDemoRide(prisma, ride.id);
     return [];
   }
+  // Queued on a busy driver as their next trip (services/ride/nextTrip.ts): nobody else gets it.
+  if (ride.status === "REQUESTED" && ride.nextTripDriverId) return [];
   // The search ends exactly when its window does, not at the next sweep.
   if (ride.status === "REQUESTED") scheduleRequestExpiry(prisma, ride.id, ride.broadcastStartedAt ?? ride.createdAt);
   // Fill moving cars first (services/ride/movingFirst.ts): while one moving
@@ -246,6 +253,11 @@ export async function broadcastRide(prisma: PrismaClient, rideId: string) {
     notifyRideRequest(prisma, ride.id, eligible.map((d) => d.userId), payload.pickupPlaceName!);
     // Stats: who it was offered to, and when (services/stats/rideOffers.ts).
     void recordOffers(prisma, ride.id, eligible.map((d) => d.userId));
+  } else if (ride.status === "REQUESTED" && !ride.isReviewDemo && nextTripEnabled()) {
+    // Nobody free and no car with space: the closest busy driver, as their next trip.
+    await runNextTripFallback(prisma, ride.id, new Date(), plan.driverIds).catch((err) =>
+      logger.warn("next trip: fallback failed", { rideId: ride.id, err }),
+    );
   }
 
   return eligible;
@@ -281,6 +293,19 @@ export function broadcastPayload(ride: RequestRow, pickupZoneName: string, dropo
  */
 export function reofferToDriver(prisma: PrismaClient, driverUserId: string | null | undefined): void {
   if (!driverUserId) return;
+  // Their trip ended and a next trip was queued on them: that is their trip now
+  // (services/ride/nextTrip.ts), and nothing else is offered.
+  void startQueuedNextTrip(prisma, driverUserId)
+    .catch((err) => {
+      logger.warn("next trip: start failed", { driverUserId, err });
+      return null;
+    })
+    .then((started) => {
+      if (!started) reofferFree(prisma, driverUserId);
+    });
+}
+
+function reofferFree(prisma: PrismaClient, driverUserId: string): void {
   emitRequestsChanged(driverUserId);
   void Promise.all([requestsForDriver(prisma, driverUserId), getZoneMap(prisma)])
     .then(([rides, zones]) => {
@@ -352,7 +377,7 @@ export async function claimIfOpen(
   rideId: string,
   driverId: string,
   /** Where the driver took it from (Ride.acceptedVia), kept in the same statement. */
-  acceptedVia: AcceptedVia | null = null,
+  acceptedVia: AcceptedVia | typeof NEXT_TRIP_ACCEPTED_VIA | null = null,
 ): Promise<Ride | null> {
   // A review demo ride can only be taken by a demo driver, and a real ride
   // only by a real one (services/reviewDemo): checked in the same statement.
@@ -363,6 +388,8 @@ export async function claimIfOpen(
       AND "isReviewDemo" = (SELECT u."isReviewDemo" FROM "User" u WHERE u.id = ${driverId})
       -- Offered to one moving car only (services/ride/movingFirst.ts): nobody else may take it yet.
       AND ("movingHoldUntil" IS NULL OR "movingHoldUntil" <= now() OR "movingHoldDriverId" = ${driverId})
+      -- Queued on a busy driver as their next trip (services/ride/nextTrip.ts): theirs alone.
+      AND ("nextTripDriverId" IS NULL OR "nextTripDriverId" = ${driverId})
     RETURNING *`;
   return rows[0] ?? null;
 }

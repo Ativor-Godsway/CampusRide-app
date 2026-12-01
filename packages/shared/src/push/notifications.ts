@@ -43,6 +43,8 @@ export const DRIVER_PUSH_KINDS = [
   "SCHEDULE_STARTED",
   // A rider auto-added to the driver's car (Undo on the trip screen).
   "RIDER_ADDED",
+  // A request offered as the driver's next trip, after the current one (rides/nextTrip.ts).
+  "NEXT_TRIP_OFFER",
 ] as const;
 
 export type RiderPushKind = (typeof RIDER_PUSH_KINDS)[number];
@@ -211,6 +213,8 @@ export function pushText(kind: PushKind, input: PushTextInput = {}): PushText {
       return input.schedule ?? { title: "You've joined a car", body: `${driver} is already on the way.` };
     case "RIDER_ADDED":
       return input.schedule ?? { title: "Rider added", body: "A rider on your way was added to your trip." };
+    case "NEXT_TRIP_OFFER":
+      return input.schedule ?? { title: "Next trip offer", body: "A ride after you finish this one. Open the app to accept." };
   }
 }
 
@@ -229,6 +233,7 @@ export function pushTapTarget(kind: PushKind): PushTapTarget {
     case "TRIP_COMPLETED":
       return "rides";
     case "RIDE_REQUEST":
+    case "NEXT_TRIP_OFFER":
     case "DRIVER_CANCELLED":
     case "WENT_OFFLINE":
     case "SCHEDULE_CONFIRMED":

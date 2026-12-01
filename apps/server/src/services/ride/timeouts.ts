@@ -20,6 +20,8 @@ interface RideTimeoutFields {
   broadcastStartedAt: Date | null;
   decisionStartedAt: Date | null;
   departedAt?: Date | null;
+  /** Queued on a busy driver as their next trip (services/ride/nextTrip.ts): it doesn't run out. */
+  nextTripDriverId?: string | null;
 }
 
 /**
@@ -29,6 +31,7 @@ interface RideTimeoutFields {
  */
 export function shouldTimeout(ride: RideTimeoutFields, now: Date): boolean {
   if (ride.status !== "REQUESTED") return false;
+  if (ride.nextTripDriverId) return false;
   const start = ride.broadcastStartedAt ?? ride.createdAt;
   return now.getTime() - start.getTime() >= searchWindowMs();
 }
@@ -137,6 +140,7 @@ export async function processTimeouts(
         riderId: true,
         source: true,
         pickupZoneId: true,
+        nextTripDriverId: true,
       },
     });
   } catch (err) {

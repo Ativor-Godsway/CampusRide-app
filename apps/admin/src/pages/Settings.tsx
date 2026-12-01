@@ -59,7 +59,7 @@ interface SectionDef {
 /** The Settings sections, in order: plain-English titles and what each controls. */
 export const SETTINGS_SECTIONS: SectionDef[] = [
   { id: "service-hours", key: "serviceHours", title: "Service hours", help: "When riders can book. Outside these hours the apps say when CampusRide opens." },
-  { id: "dispatch", key: "dispatch", title: "Dispatch", help: "How a request finds a driver: how long it searches, the drivers' pop-up, and filling cars already on a trip first." },
+  { id: "dispatch", key: "dispatch", title: "Dispatch", help: "How a request finds a driver: how long it searches, the drivers' pop-up, filling cars already on a trip first, and next trips for busy drivers." },
   { id: "pricing", key: "pricing", title: "Pricing", help: "What riders pay: Shared seats, far trips, Ride alone and the pickup wait fee." },
   { id: "scheduled", key: "scheduled", title: "Scheduled rides", help: "Booking a Shared ride ahead: slots, when cars go to drivers, reminders and late cancels." },
   { id: "commission", key: "commission", title: "Commission", help: "CampusRide's share of each completed fare, the waiver, and when a driver who owes too much is stopped." },
@@ -141,6 +141,7 @@ function SectionSummary({ id, version }: { id: SectionId; version: number }) {
         ["Each driver's pop-up", d.offerSeconds ? `${d.offerSeconds} seconds (set on the server)` : "Set on the server"],
         ["Fill moving cars first", onOff(d.settings.movingFirstEnabled)],
         ["Auto-add riders, by default", `${onOff(d.settings.autoAddDefault)} (drivers who never chose get the 20 s "On your way" offer)`],
+        ["Next trip offers", `${onOff(d.settings.nextTripEnabled ?? false)} (to busy drivers, only when nobody is free)`],
       ];
     },
     pricing: async () => {

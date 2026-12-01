@@ -141,6 +141,9 @@ const ROUTE_ACCESS: Record<string, Access> = {
   "POST /rides/:id/passengers/:passengerId/undo": "owner",
   "POST /rides/:id/passengers/:passengerId/undo-add": "owner",
   "GET /driver/settings": "self",
+  "GET /driver/next-trip": "self",
+  "POST /rides/:id/next-trip/accept": "owner",
+  "POST /rides/:id/next-trip/give-back": "owner",
   "PATCH /driver/settings": "self",
 
   "GET /admin/drivers/pending": "admin",
@@ -845,6 +848,21 @@ function cases(): OwnershipCase[] {
       expectStatus: 409,
       unchanged: async () =>
         expect(await prisma.rideRejection.count({ where: { rideId: car.id } })).toBe(0),
+    },
+    {
+      route: "POST /rides/:id/next-trip/accept",
+      name: "another driver can't queue D1's trip as their next trip",
+      run: () => as(driver2, "POST", `/rides/${car.id}/next-trip/accept`, {}),
+      expectStatus: 409,
+      unchanged: async () =>
+        expect((await prisma.ride.findUniqueOrThrow({ where: { id: car.id } })).nextTripDriverId).toBeNull(),
+    },
+    {
+      route: "POST /rides/:id/next-trip/give-back",
+      name: "another driver can't give back D1's trip",
+      run: () => as(driver2, "POST", `/rides/${car.id}/next-trip/give-back`, {}),
+      expectStatus: 404,
+      unchanged: async () => expect(await statusOf(car.id)).toBe("MATCHED"),
     },
     {
       route: "POST /rides/:id/arrived",

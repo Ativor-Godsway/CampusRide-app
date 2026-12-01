@@ -29,7 +29,8 @@ import {
 import { requireAuth } from "../middleware/auth";
 import { isValidDriverPhotoUrl } from "../services/uploads/cloudinarySignature";
 import { config } from "../config";
-import { claimIfOpen } from "../services/ride/dispatch";
+import { claimIfOpen, reofferToDriver } from "../services/ride/dispatch";
+import { NextTripError, acceptNextTrip, nextTripStateOf, passNextTripOffer, releaseNextTrip } from "../services/ride/nextTrip";
 import { paidFareTotal, requestFare, type RideKind } from "../services/ride/fares";
 import { ACCEPTED_VIA, departRide, addRiderToCar, FILLABLE_STATUSES, type AcceptedVia } from "../services/ride/assembly";
 import { getStoredZoneRoutes, getZoneAdjacency, getZoneMap, servedZoneId } from "../services/zones/zoneCache";
@@ -70,6 +71,7 @@ import {
   PassengerNotFoundError,
   NotRideOwnerError,
   RideNotFillableError,
+  NextTripQueuedError,
   NoSeatsAvailableError,
   RequestRideUnavailableError,
   RideNotReadyToDepartError,
@@ -137,6 +139,7 @@ const SCHEMAS = {
   eligible: { querystring: object({ lat: latitude, lng: longitude }) },
   board: { querystring: object({ lat: latitude, lng: longitude }) },
   undoAdd: { params: object({ id, passengerId: id }, ["id", "passengerId"]), body: empty },
+  nextTrip: noInput,
   driverSettings: noInput,
   saveDriverSettings: { body: object({ autoAddRiders: boolean }, ["autoAddRiders"]) },
   fillSuggestions: { params: idParams, querystring: empty },
@@ -850,6 +853,10 @@ export function registerDriverRoutes(app: FastifyInstance, prisma: PrismaClient)
       create: { rideId, driverUserId: userId, reason },
     });
     void recordOfferAnswer(prisma, rideId, userId, reason === "TIMED_OUT" ? "TIMED_OUT" : "DECLINED");
+    // A next-trip offer (services/ride/nextTrip.ts), passed on: the next closest busy driver now.
+    if (ride.nextTripOfferDriverId === userId) {
+      void passNextTripOffer(prisma, rideId, userId).catch((err) => request.log.warn({ err, rideId }, "next trip: pass failed"));
+    }
     // The exclusive moving-car offer, passed on: normal dispatch now, not after the hold.
     if (ride.movingHoldDriverId === userId && ride.movingStep === "OFFERED") {
       void releaseHold(prisma, rideId, userId, reason === "TIMED_OUT" ? "EXPIRED" : "DECLINED").catch((err) =>
@@ -1114,6 +1121,60 @@ export function registerDriverRoutes(app: FastifyInstance, prisma: PrismaClient)
   );
 
   /** The driver's settings: "Auto-add riders on my way" (their choice, else the admin default). */
+  // ─── Next trip (services/ride/nextTrip.ts) ────────────────────────────────
+
+  /** The next-trip offer open to this driver now, and their queued next trip (the trip screen's card). */
+  app.get("/driver/next-trip", { onRequest: requireAuth, schema: SCHEMAS.nextTrip }, async (request, reply) => {
+    if (!(await requireDriver(request, reply))) return;
+    return reply.code(200).send(await nextTripStateOf(prisma, request.user!.userId));
+  });
+
+  /**
+   * Accept a next-trip offer: queued until this driver's current trip ends,
+   * then it is their trip. `started`: their trip had already ended, so it is
+   * their trip now (open it). Refusals: { error, code }.
+   */
+  app.post(
+    "/rides/:id/next-trip/accept",
+    { onRequest: requireAuth, preValidation: bodyOptional, schema: SCHEMAS.noBodyAction, config: { limits: { user: [RULES.driverAccept] } } },
+    async (request, reply) => {
+      if (!(await requireDriver(request, reply))) return;
+      const { id: rideId } = request.params as { id: string };
+      try {
+        const result = await acceptNextTrip(prisma, rideId, request.user!.userId);
+        return reply.code(200).send({ queued: result.queued, startedRideId: result.started?.id ?? null });
+      } catch (err) {
+        if (err instanceof NextTripError) return refuse(reply, err.status, err.code, err.message);
+        throw err;
+      }
+    },
+  );
+
+  /** Give the queued next trip back: the rider's request searches again as normal (never offered to this driver again). */
+  app.post(
+    "/rides/:id/next-trip/give-back",
+    { onRequest: requireAuth, preValidation: bodyOptional, schema: SCHEMAS.noBodyAction, config: { limits: { user: [RULES.driverDecline] } } },
+    async (request, reply) => {
+      if (!(await requireDriver(request, reply))) return;
+      const { id: rideId } = request.params as { id: string };
+      const userId = request.user!.userId;
+      if (await releaseNextTrip(prisma, rideId, userId, "GIVEN_BACK")) return reply.code(200).send({ givenBack: true, rideId });
+      const ride = await prisma.ride.findUnique({
+        where: { id: rideId },
+        select: { driverId: true, nextTripDriverId: true, rejections: { where: { driverUserId: userId }, select: { reason: true } } },
+      });
+      if (ride && ride.driverId === userId) {
+        return refuse(reply, 409, "NEXT_TRIP_STARTED", "This trip has already started. Cancel the pickup from the trip screen instead.");
+      }
+      // A retry after it landed (they declined it), or the rider cancelled it meanwhile: done either way.
+      if (ride && (ride.nextTripDriverId === userId || ride.rejections.some((r) => r.reason === "DECLINED"))) {
+        return reply.code(200).send({ givenBack: true, rideId });
+      }
+      // Not this driver's next trip: the same answer as a ride that doesn't exist.
+      return rideNotFound(reply);
+    },
+  );
+
   app.get("/driver/settings", { onRequest: requireAuth, schema: SCHEMAS.driverSettings }, async (request, reply) => {
     if (!(await requireDriver(request, reply))) return;
     const driver = await prisma.driver.findUnique({ where: { userId: request.user!.userId }, select: { autoAddRiders: true } });
@@ -1248,7 +1309,11 @@ export function registerDriverRoutes(app: FastifyInstance, prisma: PrismaClient)
         where: { id: rideId },
         include: { passengers: { orderBy: { createdAt: "asc" } } },
       }),
-      prisma.driver.findUnique({ where: { userId }, select: { userId: true, isOnline: true, lastLat: true, lastLng: true } }),
+      // With whether a next trip is queued on them (no new riders then), in the same read.
+      prisma.$queryRaw<Array<{ userId: string; isOnline: boolean; lastLat: number | null; lastLng: number | null; nextTripQueued: boolean }>>`
+        SELECT d."userId", d."isOnline", d."lastLat", d."lastLng",
+          EXISTS (SELECT 1 FROM "Ride" q WHERE q."nextTripDriverId" = d."userId" AND q.status = 'REQUESTED' AND q."driverId" IS NULL) AS "nextTripQueued"
+        FROM "Driver" d WHERE d."userId" = ${userId}`.then((rows) => rows[0] ?? null),
       getZoneAdjacency(prisma),
       getZoneMap(prisma),
     ]);
@@ -1536,6 +1601,9 @@ export function registerDriverRoutes(app: FastifyInstance, prisma: PrismaClient)
       if (err instanceof DetourTooLongError) {
         return refuse(reply, 409, "DETOUR_TOO_LONG", DETOUR_TOO_LONG_MESSAGE);
       }
+      if (err instanceof NextTripQueuedError) {
+        return refuse(reply, 409, "NEXT_TRIP_QUEUED", "You have a next trip waiting, so no more riders can join this car.");
+      }
       if (err instanceof NoSeatsAvailableError) {
         // Seats are checked again at the add: one may have filled since the list.
         return refuse(reply, 409, "CAR_FULL", NO_LONGER_FITS_MESSAGE);
@@ -1590,6 +1658,8 @@ export function registerDriverRoutes(app: FastifyInstance, prisma: PrismaClient)
       notifyRider(prisma, updated.riderId, "TRIP_COMPLETED", rideId);
 
       await finalizeRideCompletion(prisma, updated, userId);
+      // Free again: a queued next trip starts now (services/ride/nextTrip.ts), else their lists refresh.
+      reofferToDriver(prisma, userId);
 
       // The driver's share of the fare this trip was booked at.
       const { driverShare } = splitFare(paidFareTotal(ride.type, ride.passengers));

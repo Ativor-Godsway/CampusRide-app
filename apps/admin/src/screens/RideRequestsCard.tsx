@@ -23,6 +23,7 @@ export function RideRequestsCard() {
   const [value, setValue] = useState("");
   const [movingFirst, setMovingFirst] = useState(true);
   const [autoAddDefault, setAutoAddDefault] = useState(false);
+  const [nextTrip, setNextTrip] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -32,6 +33,7 @@ export function RideRequestsCard() {
     setValue(String(d.settings.searchWindowSeconds / 60));
     setMovingFirst(d.settings.movingFirstEnabled ?? true);
     setAutoAddDefault(d.settings.autoAddDefault ?? false);
+    setNextTrip(d.settings.nextTripEnabled ?? false);
   };
   useEffect(() => {
     getDispatchSettings(token).then(show, (err) => setError(failureText("Loading the ride request settings", err)));
@@ -47,7 +49,7 @@ export function RideRequestsCard() {
     setError(null);
     setNotice(null);
     try {
-      show(await saveDispatchSettings(token, parsed, { movingFirstEnabled: movingFirst, autoAddDefault }));
+      show(await saveDispatchSettings(token, parsed, { movingFirstEnabled: movingFirst, autoAddDefault, nextTripEnabled: nextTrip }));
       setNotice("Saved. It applies at once, to requests already searching too.");
     } catch (err) {
       setError(err instanceof ApiError ? failureText("Saving the ride request settings", err) : "That didn't save. Please try again.");
@@ -97,6 +99,26 @@ export function RideRequestsCard() {
               </span>
             </span>
           </label>
+          <label className="settings-option">
+            <input type="checkbox" checked={nextTrip} onChange={(e) => setNextTrip(e.target.checked)} data-testid="next-trip-switch" />
+            <span>
+              <strong>Next trip offers</strong>
+              <br />
+              <span className="muted small">
+                Only when no driver is free and no car has space: the request goes to the busy driver whose trip ends closest to the pickup, as
+                &ldquo;Next trip, after you finish this one&rdquo;, then the next closest. Accepted, it starts as soon as their trip ends. Turn on once
+                the driver and rider app updates are out. Turning it off stops new offers at once; next trips already accepted still go ahead.
+              </span>
+              {loaded.nextTrips7d ? (
+                <>
+                  <br />
+                  <span className="muted small" data-testid="next-trips-7d">
+                    Last 7 days: {loaded.nextTrips7d.queued} accepted by a busy driver, {loaded.nextTrips7d.started} became their trip.
+                  </span>
+                </>
+              ) : null}
+            </span>
+          </label>
           {loaded.movingSteps7d ? (
             <p className="muted small" data-testid="moving-steps">
               Last 7 days:{" "}
@@ -119,7 +141,8 @@ export function RideRequestsCard() {
                 !valid ||
                 (parsed === loaded.settings.searchWindowSeconds &&
                   movingFirst === (loaded.settings.movingFirstEnabled ?? true) &&
-                  autoAddDefault === (loaded.settings.autoAddDefault ?? false))
+                  autoAddDefault === (loaded.settings.autoAddDefault ?? false) &&
+                  nextTrip === (loaded.settings.nextTripEnabled ?? false))
               }>
               {busy ? "Saving…" : "Save"}
             </button>

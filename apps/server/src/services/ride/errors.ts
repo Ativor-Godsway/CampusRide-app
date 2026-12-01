@@ -210,3 +210,14 @@ export class DetourTooLongError extends Error {
     this.delaySeconds = delaySeconds;
   }
 }
+
+/**
+ * The driver has a next trip queued (services/ride/nextTrip.ts): no new
+ * riders join their current car until it is done.
+ */
+export class NextTripQueuedError extends Error {
+  constructor(public readonly driverId: string) {
+    super(`Driver ${driverId} has a next trip queued`);
+    this.name = "NextTripQueuedError";
+  }
+}

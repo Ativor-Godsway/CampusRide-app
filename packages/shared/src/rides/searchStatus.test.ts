@@ -30,6 +30,8 @@ function status(over: Partial<RideSearchStatus> = {}): RideSearchStatus {
     usualWait: { fromMinutes: 1, toMinutes: 3 },
     freeWaitSeconds: 150,
     cars: [],
+    // Not queued on a busy driver (rides/nextTrip.ts).
+    nextTrip: null,
     ...over,
   };
 }
@@ -221,6 +223,7 @@ describe("parseRideSearchStatus", () => {
       usualWait: null,
       freeWaitSeconds: null,
       cars: [{ key: "ok", latitude: 1, longitude: 2, heading: null }],
+      nextTrip: null,
     });
   });
 });

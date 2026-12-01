@@ -76,3 +76,4 @@ export * from "./rides/searchStatus";
 export * from "./rides/seats";
 export * from "./rides/scheduled";
 export * from "./rides/movingCar";
+export * from "./rides/nextTrip";

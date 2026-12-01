@@ -1,6 +1,7 @@
 import type { PrismaClient, Prisma } from "@prisma/client";
 import { PRICING, seatsTaken, type RidePinFields } from "@rida/shared";
 import {
+  NextTripQueuedError,
   NoSeatsAvailableError,
   NotRideOwnerError,
   RequestRideUnavailableError,
@@ -100,11 +101,19 @@ export async function addRiderToCar(
   return prisma.$transaction(async (tx) => {
     // Lock the car first: two quick "Add" taps (or two drivers' worth of
     // retries) could otherwise both see a free seat.
-    const [anchor] = await tx.$queryRaw<Ride[]>`SELECT * FROM "Ride" WHERE id = ${anchorRideId} FOR UPDATE`;
-    if (!anchor) throw new RideNotFillableError(anchorRideId, "MISSING");
+    // Whether this driver has a next trip queued is read in the same statement (no extra round trip).
+    const [locked] = await tx.$queryRaw<Array<Ride & { nextTripQueued: boolean }>>`
+      SELECT r.*, EXISTS (
+        SELECT 1 FROM "Ride" q WHERE q."nextTripDriverId" = ${driverId} AND q.status = 'REQUESTED' AND q."driverId" IS NULL
+      ) AS "nextTripQueued"
+      FROM "Ride" r WHERE r.id = ${anchorRideId} FOR UPDATE OF r`;
+    if (!locked) throw new RideNotFillableError(anchorRideId, "MISSING");
+    const { nextTripQueued, ...anchor } = locked;
     if (anchor.driverId !== driverId) {
       throw new NotRideOwnerError(anchorRideId, driverId);
     }
+    // A next trip queued (services/ride/nextTrip.ts): no new riders in this car.
+    if (nextTripQueued) throw new NextTripQueuedError(driverId);
     const passengers = await tx.ridePassenger.findMany({
       where: { rideId: anchorRideId },
       orderBy: { createdAt: "asc" },

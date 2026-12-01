@@ -109,6 +109,7 @@ always the one in the token.
 | `POST /driver/scheduled/:id/cancel` | Yes | DRIVER | The driver who accepted a scheduled car gives it back before it starts: it is open again and its riders are told. Anyone else gets 404. | account default |
 | `GET /driver/settings` | Yes | DRIVER | The driver's own settings: "Auto-add riders on my way" (their choice, else the admin default). | account default |
 | `PATCH /driver/settings` | Yes | DRIVER | Saves the driver's own "Auto-add riders on my way". | account default |
+| `GET /driver/next-trip` | Yes | DRIVER | The next-trip offer open to this driver and their own queued next trip (names, zones and fare only; no rider pins). | account default |
 | `GET /driver/requests/board` | Yes | DRIVER | The request board: every open request on campus still searching (not ones this driver declined), with whether this driver can take each now. First names and place names, never pins. Empty when offline or while CampusRide is closed. | account default |
 | `GET /rides/mine` | Yes | RIDER | Own bookings only. | account default |
 | `GET /rides/active` | Yes | RIDER | Own current ride (as booker or passenger), own stops only. | account default |
@@ -156,6 +157,8 @@ The request names a resource. If it isn't the caller's: **404**, same body as
 | `POST /rides/:id/passengers/:passengerId/cancel` | Yes | DRIVER | As above (the assigned driver only, before pickup). "Cancel pickup" with a reason: the rider's request searches again for another driver; recorded as a `DriverCancellation`. With `{ reason: "NO_SHOW" }`: "Rider didn't show", unchanged. | account default |
 | `POST /rides/:id/passengers/:passengerId/no-show` | Yes | DRIVER | As above (older app builds). | account default |
 | `POST /rides/:id/passengers/:passengerId/undo` | Yes | DRIVER | As above; only shortly after the step, never the trip's last drop-off. | account default |
+| `POST /rides/:id/next-trip/accept` | Yes | DRIVER | A busy driver accepts the next-trip offer made to them: queued until their trip ends. Only the driver holding the offer, with no other next trip queued; anyone else gets 409 and nothing changes. | 60 / 15 min; account default |
+| `POST /rides/:id/next-trip/give-back` | Yes | DRIVER | The driver gives back their own queued next trip: the request searches again and is never offered to them again. Anyone else gets 404. | 120 / 15 min; account default |
 | `POST /rides/:id/passengers/:passengerId/undo-add` | Yes | DRIVER | The car's driver undoes a rider who was auto-added (fill moving cars first) within 15 s, before pickup: no penalty, the rider's request searches again. Anyone else gets 404. | account default |
 
 ## Admin
