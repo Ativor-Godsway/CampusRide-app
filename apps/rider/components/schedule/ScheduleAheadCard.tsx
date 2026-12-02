@@ -2,6 +2,7 @@ import { useState } from "react";
 import { StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import Svg, { Circle, Defs, LinearGradient, RadialGradient, Rect, Stop } from "react-native-svg";
 import { Ionicons } from "@expo/vector-icons";
+import { SHARED_FROM_PESEWAS, formatCedis } from "@rida/shared";
 import { PressableScale, Text, colors, radii, spacing } from "@rida/mobile-shared";
 
 export const SCHEDULE_AHEAD_TITLE = "Schedule ahead";
@@ -65,7 +66,7 @@ export function ScheduleAheadCard({ onPress }: { onPress: () => void }) {
         <View style={styles.hint}>
           <Ionicons name="time-outline" size={14} color={colors.green100} />
           <Text variant="caption" style={styles.hintText}>
-            From GH₵7 shared
+            {`From ${formatCedis(SHARED_FROM_PESEWAS)} shared`}
           </Text>
         </View>
         <View style={styles.button}>

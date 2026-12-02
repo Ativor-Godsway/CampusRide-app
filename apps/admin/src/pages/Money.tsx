@@ -3,9 +3,7 @@ import {
   ApiError,
   failureText,
   getCommissionTerms,
-  getDrivers,
   getPayouts,
-  recordTopUp,
   removeTopUp,
   saveCommissionTerms,
   type CommissionTerms,
@@ -21,7 +19,7 @@ import { PeriodPicker } from "../components/PeriodPicker";
 import { StatTile } from "../components/StatTile";
 import { Loaded } from "../components/States";
 import { useToast } from "../components/Toast";
-import { cedis, count, parseCedis } from "../lib/money";
+import { cedis, count } from "../lib/money";
 import { periodLabel, periodQuery } from "../lib/period";
 import { Link, useRouter, withParams } from "../lib/router";
 import { dayAndTime, humanDay, isoDay } from "../lib/time";
@@ -31,11 +29,14 @@ import { useInvestorView } from "../lib/useInvestorView";
 import { Freshness, Page, Section } from "../shell/Page";
 import { useShell } from "../shell/ShellContext";
 import { CashOwedPage } from "./CashOwed";
+import { BonusTab } from "./MoneyBonus";
+import { useSiteRole } from "../lib/role";
 
-type Tab = "income" | "topups" | "commission";
+type Tab = "income" | "bonus" | "topups" | "commission";
 
 const TABS: Array<{ value: Tab; label: string }> = [
   { value: "income", label: "Driver income" },
+  { value: "bonus", label: "Bonus" },
   { value: "topups", label: "Top-ups" },
   { value: "commission", label: "Commission" },
 ];
@@ -186,115 +187,14 @@ export function CommissionTermsCard({ readOnly = false }: { readOnly?: boolean }
 }
 
 /** The form for a top-up paid to a driver. */
-function RecordTopUp({ onDone }: { onDone: () => void }) {
-  const token = useToken();
-  const toast = useToast();
-  const drivers = usePolled(() => getDrivers(token, `from=${encodeURIComponent(new Date(Date.now() - 86_400_000).toISOString())}&to=${encodeURIComponent(new Date().toISOString())}`), "topup-drivers");
-  const [driverId, setDriverId] = useState("");
-  const [amount, setAmount] = useState("");
-  const [day, setDay] = useState(isoDay(Date.now()));
-  const [method, setMethod] = useState<"MOMO" | "CASH">("MOMO");
-  const [note, setNote] = useState("");
-  const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const pesewas = parseCedis(amount);
-  const driverName = drivers.data?.drivers.find((d) => d.driverId === driverId)?.name ?? "";
-  const valid = Boolean(driverId) && pesewas !== null && pesewas > 0 && day <= isoDay(Date.now());
-
-  async function save() {
-    if (!valid || pesewas === null) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await recordTopUp(token, { driverId, amountPesewas: pesewas, paidOn: day, method, note: note.trim() || null });
-      toast(`Top-up of ${cedis(pesewas)} recorded for ${driverName}`);
-      setAmount("");
-      setNote("");
-      setConfirming(false);
-      onDone();
-    } catch (err) {
-      setError(err instanceof ApiError ? failureText("Recording the top-up", err) : "Recording failed");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Section title="Record a top-up">
-      <p className="card-sub">Money CampusRide paid a driver on top of their fares (the launch guarantee).</p>
-      <form
-        className="filters"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (valid) setConfirming(true);
-        }}
-      >
-        <label className="field">
-          <span>Driver</span>
-          <select value={driverId} onChange={(e) => setDriverId(e.target.value)} required>
-            <option value="">Choose a driver…</option>
-            {(drivers.data?.drivers ?? [])
-              .filter((d) => d.isApproved)
-              .sort((a, b) => a.name.localeCompare(b.name))
-              .map((d) => (
-                <option key={d.driverId} value={d.driverId}>
-                  {d.name}
-                  {d.plate ? ` · ${d.plate}` : ""}
-                </option>
-              ))}
-          </select>
-        </label>
-        <label className="field">
-          <span>Amount (GH₵)</span>
-          <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="e.g. 150" required />
-        </label>
-        <label className="field">
-          <span>For the day</span>
-          <input type="date" value={day} max={isoDay(Date.now())} onChange={(e) => setDay(e.target.value)} required />
-        </label>
-        <label className="field">
-          <span>Paid by</span>
-          <select value={method} onChange={(e) => setMethod(e.target.value as "MOMO" | "CASH")}>
-            <option value="MOMO">MoMo</option>
-            <option value="CASH">Cash</option>
-          </select>
-        </label>
-        <label className="field" style={{ maxWidth: 320 }}>
-          <span>Note (optional)</span>
-          <input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Guarantee for Monday" />
-        </label>
-        <button type="submit" className="primary-button" disabled={!valid}>
-          Record top-up
-        </button>
-      </form>
-      {amount && pesewas === null ? <p className="error-text">Enter an amount like 150 or 75.50.</p> : null}
-      {confirming && pesewas !== null ? (
-        <ConfirmDialog
-          title="Record this top-up?"
-          confirmLabel="Record top-up"
-          busy={busy}
-          error={error}
-          onCancel={() => setConfirming(false)}
-          onConfirm={() => void save()}
-        >
-          <p>
-            <strong>{cedis(pesewas)}</strong> by {METHOD_LABEL[method]} to <strong>{driverName}</strong> for {humanDay(day)}.
-          </p>
-        </ConfirmDialog>
-      ) : null}
-    </Section>
-  );
-}
-
 function IncomeTab({ p }: { p: Payouts }) {
   const { path, search, navigate } = useRouter();
   return (
     <>
       <div className="kpi-hero">
-        <StatTile dark label="Total driver income" value={cedis(p.totals.incomePesewas)} note="Fares − commission due + top-ups" />
+        <StatTile dark label="Total driver income" value={cedis(p.totals.incomePesewas)} note="Fares − commission due + top-ups + launch bonus" />
         <StatTile label="Fares" value={cedis(p.totals.faresPesewas)} note={`${count(p.totals.trips)} trips`} />
-        <StatTile label="Top-ups paid" value={cedis(p.totals.topUpsPesewas)} note={`${count(p.totals.topUpCount)} top-ups`} />
+        <StatTile label="Launch bonus" value={cedis(p.totals.bonusPesewas ?? 0)} note={`Top-ups ${cedis(p.totals.topUpsPesewas)}`} />
         <StatTile label="Commission due" value={cedis(p.totals.commissionDuePesewas)} note={p.totals.commissionDuePesewas === 0 ? "Nothing owed (waived or no trips)" : "Owed to CampusRide"} />
       </div>
       <Section
@@ -302,8 +202,8 @@ function IncomeTab({ p }: { p: Payouts }) {
         actions={
           <CsvButton
             filename="driver-income-per-driver.csv"
-            header={["Driver", "Plate", "Trips", "Riders", "Fares GHS", "Commission due GHS", "Top-ups GHS", "Total income GHS"]}
-            rows={() => p.perDriver.map((r) => [r.name, r.plate ?? "", r.trips, r.riders, r.faresPesewas / 100, r.commissionDuePesewas / 100, r.topUpsPesewas / 100, r.incomePesewas / 100])}
+            header={["Driver", "Plate", "Trips", "Riders", "Fares GHS", "Commission due GHS", "Top-ups GHS", "Launch bonus GHS", "Total income GHS"]}
+            rows={() => p.perDriver.map((r) => [r.name, r.plate ?? "", r.trips, r.riders, r.faresPesewas / 100, r.commissionDuePesewas / 100, r.topUpsPesewas / 100, (r.bonusPesewas ?? 0) / 100, r.incomePesewas / 100])}
           />
         }
       >
@@ -314,7 +214,8 @@ function IncomeTab({ p }: { p: Payouts }) {
             { key: "riders", header: "Riders", render: (r) => <span className="num">{r.riders}</span>, sortValue: (r) => r.riders, align: "right" },
             { key: "fares", header: "Fares", render: (r) => <span className="num">{cedis(r.faresPesewas)}</span>, sortValue: (r) => r.faresPesewas, align: "right" },
             { key: "comm", header: "Commission due", render: (r) => <span className="num">{cedis(r.commissionDuePesewas)}</span>, sortValue: (r) => r.commissionDuePesewas, align: "right" },
-            { key: "topups", header: "Top-ups", render: (r) => <span className="num">{cedis(r.topUpsPesewas)}</span>, sortValue: (r) => r.topUpsPesewas, align: "right" },
+            { key: "topups", header: "Top-ups", render: (r) => <span className="num">{cedis(r.topUpsPesewas)}</span>, sortValue: (r) => r.topUpsPesewas, align: "right", phoneHidden: true },
+            { key: "bonus", header: "Bonus", render: (r) => <span className="num">{cedis(r.bonusPesewas ?? 0)}</span>, sortValue: (r) => r.bonusPesewas ?? 0, align: "right" },
             { key: "income", header: "Total income", render: (r) => <strong className="num">{cedis(r.incomePesewas)}</strong>, sortValue: (r) => r.incomePesewas, align: "right" },
           ]}
           rows={p.perDriver}
@@ -332,8 +233,8 @@ function IncomeTab({ p }: { p: Payouts }) {
         actions={
           <CsvButton
             filename="driver-income-per-day.csv"
-            header={["Day", "Trips", "Fares GHS", "Commission due GHS", "Top-ups GHS", "Total income GHS"]}
-            rows={() => p.perDay.map((d) => [d.day, d.trips, d.faresPesewas / 100, d.commissionDuePesewas / 100, d.topUpsPesewas / 100, d.incomePesewas / 100])}
+            header={["Day", "Trips", "Fares GHS", "Commission due GHS", "Top-ups GHS", "Launch bonus GHS", "Total income GHS"]}
+            rows={() => p.perDay.map((d) => [d.day, d.trips, d.faresPesewas / 100, d.commissionDuePesewas / 100, d.topUpsPesewas / 100, (d.bonusPesewas ?? 0) / 100, d.incomePesewas / 100])}
           />
         }
       >
@@ -342,8 +243,9 @@ function IncomeTab({ p }: { p: Payouts }) {
             { key: "day", header: "Day", render: (d) => humanDay(d.day), sortValue: (d) => d.day },
             { key: "trips", header: "Trips", render: (d) => <span className="num">{d.trips}</span>, sortValue: (d) => d.trips, align: "right" },
             { key: "fares", header: "Fares", render: (d) => <span className="num">{cedis(d.faresPesewas)}</span>, sortValue: (d) => d.faresPesewas, align: "right" },
-            { key: "topups", header: "Top-ups", render: (d) => <span className="num">{cedis(d.topUpsPesewas)}</span>, sortValue: (d) => d.topUpsPesewas, align: "right" },
-            { key: "income", header: "Fares + top-ups", render: (d) => <strong className="num">{cedis(d.incomePesewas)}</strong>, sortValue: (d) => d.incomePesewas, align: "right" },
+            { key: "topups", header: "Top-ups", render: (d) => <span className="num">{cedis(d.topUpsPesewas)}</span>, sortValue: (d) => d.topUpsPesewas, align: "right", phoneHidden: true },
+            { key: "bonus", header: "Bonus", render: (d) => <span className="num">{cedis(d.bonusPesewas ?? 0)}</span>, sortValue: (d) => d.bonusPesewas ?? 0, align: "right" },
+            { key: "income", header: "Income", render: (d) => <strong className="num">{cedis(d.incomePesewas)}</strong>, sortValue: (d) => d.incomePesewas, align: "right" },
           ]}
           rows={p.perDay}
           rowKey={(d) => d.day}
@@ -363,7 +265,10 @@ function TopUpsTab({ p, refresh, readOnly }: { p: Payouts; refresh: () => void; 
   const [error, setError] = useState<string | null>(null);
   return (
     <>
-      {readOnly ? null : <RecordTopUp onDone={refresh} />}
+      <p className="muted small">
+        Recording new top-ups is turned off: the December launch bonus pays drivers instead (the Bonus tab). Top-ups already recorded still count, and can
+        be removed if one was a mistake.
+      </p>
       <Section
         title="Top-ups in this period"
         actions={
@@ -453,6 +358,7 @@ export function MoneyPage() {
   const { search, setParams } = useRouter();
   const { refreshSummary } = useShell();
   const investor = useInvestorView();
+  const role = useSiteRole();
   const tab = (search.get("tab") as Tab | null) ?? "income";
   const [period, setPeriod] = usePagePeriod("money", "this-week");
   const query = periodQuery(period);
@@ -494,9 +400,13 @@ export function MoneyPage() {
           <div className="toolbar">
             <PeriodPicker value={period} onChange={setPeriod} choices={["today", "this-week", "last-week", "since-launch"]} />
           </div>
-          <Loaded {...payouts} onRetry={payouts.refresh} what="Loading payouts…">
-            {(p) => (tab === "topups" ? <TopUpsTab p={p} refresh={refresh} readOnly={investor.on} /> : <IncomeTab p={p} />)}
-          </Loaded>
+          {tab === "bonus" ? (
+            <BonusTab query={query} readOnly={investor.on} totalsOnly={investor.on || role === "INVESTOR"} />
+          ) : (
+            <Loaded {...payouts} onRetry={payouts.refresh} what="Loading payouts…">
+              {(p) => (tab === "topups" ? <TopUpsTab p={p} refresh={refresh} readOnly={investor.on} /> : <IncomeTab p={p} />)}
+            </Loaded>
+          )}
         </>
       )}
     </Page>

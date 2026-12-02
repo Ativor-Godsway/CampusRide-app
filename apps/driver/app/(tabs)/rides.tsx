@@ -24,7 +24,9 @@ import {
   useCountUp,
   type DriverRideHistoryItem,
 } from "@rida/mobile-shared";
+import { BonusCard } from "../../components/earnings/BonusCard";
 import { WeekBars } from "../../components/earnings/WeekBars";
+import { useDriverBonus } from "../../lib/bonus";
 import { useDriverBalance } from "../../lib/balance";
 import { driverRideHistoryQueryKey, fetchRecentRideHistory } from "../../lib/earnings";
 
@@ -68,12 +70,18 @@ function tripCount(n: number): string {
  * (earningsTotals, @rida/shared): Gross = the fares, Commission = 15% of
  * them, After commission = the sum of "You earn". Older trips stay on file
  * (and on the admin site); the app just doesn't list them.
+ *
+ * While the December launch bonus runs (2026-12-03), Today shows its card
+ * (riders, the next tier, today's bonus, "Ends Wed 9 Dec") and lists the
+ * fares, the bonus and the two together. The balance row says "CampusRide
+ * owes you" when the bonus is bigger than the commission owed.
  */
 export default function EarningsTab() {
   const { isAuthenticated } = useAuth();
   const [period, setPeriod] = useState<Period>("today");
   const router = useRouter();
   const balance = useDriverBalance();
+  const bonus = useDriverBonus();
 
   const { data, isLoading, isError, refetch, isRefetching } = useQuery({
     queryKey: driverRideHistoryQueryKey,
@@ -152,6 +160,10 @@ export default function EarningsTab() {
   const days = weekEarnings(rides);
   const tripsLabel = `${tripCount(totals.trips)} ${period === "today" ? "today" : period === "week" ? "this week" : "all time"}`;
   const owed = balance.data ? formatCedis(Math.max(0, balance.data.balancePesewas)) : "—";
+  const owesYou = balance.data !== undefined && balance.data.balancePesewas < 0;
+  const balanceTitle = owesYou ? "CampusRide owes you" : "Balance owed to CampusRide";
+  const balanceAmount = owesYou && balance.data ? formatCedis(-balance.data.balancePesewas) : owed;
+  const bonusToday = period === "today" && bonus.data?.active ? bonus.data : null;
 
   return (
     <Screen
@@ -161,7 +173,11 @@ export default function EarningsTab() {
       refreshControl={
         <RefreshControl
           refreshing={isRefetching}
-          onRefresh={() => void refetch()}
+          onRefresh={() => {
+            void refetch();
+            void bonus.refetch();
+            void balance.refetch();
+          }}
           tintColor={colors.green500}
           colors={[colors.green500]}
         />
@@ -188,6 +204,8 @@ export default function EarningsTab() {
 
       {period === "week" ? <WeekBars days={days} /> : null}
 
+      {bonusToday ? <BonusCard bonus={bonusToday} /> : null}
+
       <View>
         <ListRow
           title="Gross"
@@ -198,6 +216,31 @@ export default function EarningsTab() {
           }
           showChevron={false}
         />
+        {bonusToday ? (
+          <ListRow
+            divider
+            title="Launch bonus"
+            subtitle="Not charged commission"
+            trailing={
+              <Text variant="bodyStrong" color="brand" tabular>
+                +{formatCedis(bonusToday.bonusPesewas)}
+              </Text>
+            }
+            showChevron={false}
+          />
+        ) : null}
+        {bonusToday ? (
+          <ListRow
+            divider
+            title="Fares + bonus today"
+            trailing={
+              <Text variant="bodyStrong" tabular>
+                {formatCedis(totals.grossPesewas + bonusToday.bonusPesewas)}
+              </Text>
+            }
+            showChevron={false}
+          />
+        ) : null}
         {period === "all" ? null : (
           <ListRow
             divider
@@ -212,18 +255,18 @@ export default function EarningsTab() {
         )}
         <ListRow
           divider
-          title="Balance owed to CampusRide"
+          title={balanceTitle}
           trailing={
             <View style={styles.inline}>
-              <Text variant="bodyStrong" tabular>
-                {owed}
+              <Text variant="bodyStrong" color={owesYou ? "brand" : "default"} tabular>
+                {balanceAmount}
               </Text>
               <Ionicons name="chevron-forward" size={sizes.iconSm} color={colors.ink3} />
             </View>
           }
           onPress={() => router.push("/balance")}
-          accessibilityLabel={`Balance owed to CampusRide, ${owed}`}
-          accessibilityHint="See what you owe and pay it"
+          accessibilityLabel={`${balanceTitle}, ${balanceAmount}`}
+          accessibilityHint={owesYou ? "See your balance" : "See what you owe and pay it"}
         />
       </View>
 

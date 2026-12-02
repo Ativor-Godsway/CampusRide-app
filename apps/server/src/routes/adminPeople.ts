@@ -29,7 +29,7 @@ import { acceptance, clippedMs, type OfferRecord } from "../services/admin/metri
 import { accraDay, daysIn, periodKey, startOfAccraDay, type Period } from "../services/admin/period";
 import { RIDE_ROW_SELECT, listPhone, rideRow } from "../services/admin/rows";
 import { LOCATION_TRAIL_KEEP_DAYS } from "../services/stats/locationTrail";
-import { topUpsByDriver } from "../services/admin/payouts";
+import { bonusByDriver, topUpsByDriver } from "../services/admin/payouts";
 import { periodOr400 } from "./adminDashboard";
 
 /**
@@ -155,7 +155,7 @@ export function registerAdminPeopleRoutes(app: FastifyInstance, prisma: PrismaCl
     if (!p) return;
     const body = await cached(`drivers:${periodKey(p)}`, async () => {
       const now = new Date();
-      const [drivers, trips, sessions, offers, ratings, active, balances, topUps] = await Promise.all([
+      const [drivers, trips, sessions, offers, ratings, active, balances, topUps, bonuses] = await Promise.all([
         prisma.driver.findMany({
           where: { user: { isReviewDemo: false, deletedAt: null } },
           select: {
@@ -182,6 +182,7 @@ export function registerAdminPeopleRoutes(app: FastifyInstance, prisma: PrismaCl
         prisma.ride.findMany({ where: { status: { in: [...ACTIVE_DRIVER_STATUSES] }, driverId: { not: null } }, select: { driverId: true } }),
         driverBalances(prisma),
         topUpsByDriver(prisma, p),
+        bonusByDriver(prisma, p),
       ]);
       const onTrip = new Set(active.map((r) => r.driverId));
       const offerMap = offersByDriver(offers);
@@ -194,6 +195,7 @@ export function registerAdminPeopleRoutes(app: FastifyInstance, prisma: PrismaCl
         const hoursOnlineMs = sessions.filter((s) => s.driverUserId === d.userId).reduce((sum, s) => sum + clippedMs(s, p, now), 0);
         const b = balances.get(d.userId);
         const topUp = topUps.get(d.userId) ?? 0;
+        const bonus = bonuses.get(d.userId) ?? 0;
         return {
           driverId: d.id,
           userId: d.userId,
@@ -218,8 +220,10 @@ export function registerAdminPeopleRoutes(app: FastifyInstance, prisma: PrismaCl
           /** Commission on the period's trips completed while waived (not owed). */
           commissionWaivedPesewas: mine.reduce((sum, t) => sum + (t.commissionWaived ? t.commissionPesewas : 0), 0),
           topUpsPesewas: topUp,
-          /** Fares − commission due + top-ups. */
-          incomePesewas: fares - commission + topUp,
+          /** The December launch bonus earned in the period. */
+          bonusPesewas: bonus,
+          /** Fares − commission due + top-ups + launch bonus. */
+          incomePesewas: fares - commission + topUp + bonus,
           /** Fares per hour online (null under 30 minutes online). */
           faresPerOnlineHourPesewas: hoursOnlineMs >= 30 * 60_000 ? Math.round(fares / (hoursOnlineMs / 3_600_000)) : null,
           /** All time: commission charged (not waived), paid (in person and Paystack), still owed. */
@@ -257,7 +261,7 @@ export function registerAdminPeopleRoutes(app: FastifyInstance, prisma: PrismaCl
     const body = await cached(`driver:${driver.userId}:${periodKey(p)}`, async () => {
       const now = new Date();
       const userId = driver.userId;
-      const [trips, sessions, offers, ratings, balances, owedSince, cancelledByDriver, recent, sessionRows, trailDays, topUpRows] = await Promise.all([
+      const [trips, sessions, offers, ratings, balances, owedSince, cancelledByDriver, recent, sessionRows, trailDays, topUpRows, bonusRows] = await Promise.all([
         loadCompletedTrips(prisma, p, { driverId: userId }),
         loadSessions(prisma, p, { driverUserId: userId }),
         loadOffers(prisma, p, userId),
@@ -289,6 +293,10 @@ export function registerAdminPeopleRoutes(app: FastifyInstance, prisma: PrismaCl
           where: { driverUserId: userId, removedAt: null, paidOn: { gte: startOfAccraDay(accraDay(p.from))!, lt: p.to } },
           select: { paidOn: true, amountPesewas: true },
         }),
+        prisma.driverDailyBonus.findMany({
+          where: { driverUserId: userId, day: { gte: startOfAccraDay(accraDay(p.from))!, lt: p.to } },
+          select: { day: true, amountPesewas: true, riders: true, countedRiders: true },
+        }),
       ]);
       const [backedOut, pickupCancels, pickupCancelCount] = cancelledByDriver;
       const cancelRiders = new Map(
@@ -302,7 +310,7 @@ export function registerAdminPeopleRoutes(app: FastifyInstance, prisma: PrismaCl
       const balance = balances.get(userId);
       // Earnings by Accra day: trips, riders, fares, commission due, top-ups, hours online.
       const byDay = new Map(
-        daysIn(p).map((day) => [day, { day, trips: 0, riders: 0, faresPesewas: 0, commissionDuePesewas: 0, commissionWaivedPesewas: 0, topUpsPesewas: 0, hoursOnlineMs: 0 }]),
+        daysIn(p).map((day) => [day, { day, trips: 0, riders: 0, faresPesewas: 0, commissionDuePesewas: 0, commissionWaivedPesewas: 0, topUpsPesewas: 0, bonusPesewas: 0, hoursOnlineMs: 0 }]),
       );
       for (const t of trips) {
         const d = byDay.get(accraDay(t.completedAt));
@@ -317,6 +325,11 @@ export function registerAdminPeopleRoutes(app: FastifyInstance, prisma: PrismaCl
         const d = byDay.get(accraDay(t.paidOn));
         if (d) d.topUpsPesewas += t.amountPesewas;
       }
+      for (const b of bonusRows) {
+        const d = byDay.get(accraDay(b.day));
+        if (d) d.bonusPesewas += b.amountPesewas;
+      }
+      const bonusTotal = bonusRows.reduce((sum, b) => sum + b.amountPesewas, 0);
       for (const d of byDay.values()) {
         const from = startOfAccraDay(d.day)!;
         const dayPeriod = { from, to: new Date(Math.min(from.getTime() + 86_400_000, p.to.getTime())) };
@@ -327,7 +340,7 @@ export function registerAdminPeopleRoutes(app: FastifyInstance, prisma: PrismaCl
       return {
         generatedAt: now.toISOString(),
         // Days with something to show (a long range, e.g. all time, would be mostly empty days).
-        byDay: [...byDay.values()].filter((d) => d.trips > 0 || d.topUpsPesewas > 0 || d.hoursOnlineMs > 0),
+        byDay: [...byDay.values()].filter((d) => d.trips > 0 || d.topUpsPesewas > 0 || d.bonusPesewas > 0 || d.hoursOnlineMs > 0),
         period: {
           trips: trips.length,
           faresPesewas: fares,
@@ -336,8 +349,9 @@ export function registerAdminPeopleRoutes(app: FastifyInstance, prisma: PrismaCl
           riders: trips.reduce((sum, t) => sum + t.riders, 0),
           commissionWaivedPesewas: trips.reduce((sum, t) => sum + (t.commissionWaived ? t.commissionPesewas : 0), 0),
           topUpsPesewas: topUpTotal,
-          /** Fares − commission due + top-ups. */
-          incomePesewas: fares - commission + topUpTotal,
+          bonusPesewas: bonusTotal,
+          /** Fares − commission due + top-ups + launch bonus. */
+          incomePesewas: fares - commission + topUpTotal + bonusTotal,
           faresPerOnlineHourPesewas: hoursOnlineMs >= 30 * 60_000 ? Math.round(fares / (hoursOnlineMs / 3_600_000)) : null,
           hoursOnlineMs,
           offers: acc.offers,
@@ -516,6 +530,9 @@ export function registerAdminPeopleRoutes(app: FastifyInstance, prisma: PrismaCl
             earnedPesewas: b?.earnedPesewas ?? 0,
             allPaidPesewas: b?.paidPesewas ?? 0,
             allWaivedPesewas: (b?.commissionWaivedPesewas ?? 0) + (b?.waivedPesewas ?? 0),
+            /** All time: the launch bonus credited, and what CampusRide paid out to the driver. */
+            allBonusPesewas: b?.bonusPesewas ?? 0,
+            allPaidOutPesewas: b?.paidOutPesewas ?? 0,
             userId: d.userId,
             driverId: d.id,
             name: d.user.name,
@@ -527,7 +544,7 @@ export function registerAdminPeopleRoutes(app: FastifyInstance, prisma: PrismaCl
             status: paymentStatus(balance, paid),
           };
         })
-        .filter((r) => r.owedInPeriodPesewas !== 0 || r.paidInPeriodPesewas !== 0 || r.balancePesewas !== 0 || r.earnedPesewas !== 0)
+        .filter((r) => r.owedInPeriodPesewas !== 0 || r.paidInPeriodPesewas !== 0 || r.balancePesewas !== 0 || r.earnedPesewas !== 0 || r.allBonusPesewas !== 0)
         .sort((a, b) => b.balancePesewas - a.balancePesewas);
       const owing = rows.filter((r) => r.balancePesewas > 0);
       const oldest = owing.map((r) => r.oldestUnpaidAt).filter((x): x is string => x !== null).sort()[0] ?? null;
@@ -537,6 +554,11 @@ export function registerAdminPeopleRoutes(app: FastifyInstance, prisma: PrismaCl
         reconciliation: totalReconciliation(balances.values()),
         outstandingPesewas: owing.reduce((s, r) => s + r.balancePesewas, 0),
         driversOwing: owing.length,
+        /** What CampusRide owes drivers now (balances below 0: launch bonus beyond their commission), and how many. */
+        owedToDriversPesewas: rows.filter((r) => r.balancePesewas < 0).reduce((s, r) => s - r.balancePesewas, 0),
+        driversOwed: rows.filter((r) => r.balancePesewas < 0).length,
+        bonusInPeriodPesewas: (await prisma.driverDailyBonus.aggregate({ where: { day: { gte: p.from, lt: p.to } }, _sum: { amountPesewas: true } }))._sum.amountPesewas ?? 0,
+        paidOutInPeriodPesewas: sum(creditRows.filter((r) => r.kind === "PAYOUT")),
         oldestUnpaidAt: oldest,
         earnedInPeriodPesewas: trips.reduce((s, t) => s + t.commissionDuePesewas, 0),
         /** Commission on the period's trips completed while waived: what CampusRide would have earned. */

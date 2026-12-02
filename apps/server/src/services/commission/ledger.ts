@@ -6,9 +6,11 @@ import { PAYSTACK_RECORDER } from "./payments";
 /**
  * One driver's balance history, newest first: the commission of each
  * completed cash trip (CommissionLedger) and everything that took money off
- * (DriverCashPayment: payments, waivers, adjustments and reversals).
- * `effectPesewas` is what the entry did to the balance: + for commission,
- * − for a payment or waiver, + for a reversed payment.
+ * (DriverCashPayment: payments, waivers, adjustments and reversals), the
+ * launch bonus of each day (DriverDailyBonus, 2026-12-03) and money CampusRide
+ * paid the driver (PAYOUT). `effectPesewas` is what the entry did to the
+ * balance: + for commission, − for a payment, waiver or bonus, + for a payout
+ * or a reversed payment.
  */
 export interface LedgerEntry {
   id: string;
@@ -44,7 +46,7 @@ export async function driverLedger(
   options: { limit?: number; forAdmin?: boolean } = {},
 ): Promise<LedgerEntry[]> {
   const limit = options.limit ?? 100;
-  const [commissions, credits] = await Promise.all([
+  const [commissions, credits, bonuses] = await Promise.all([
     prisma.commissionLedger.findMany({
       where: { driverUserId },
       orderBy: { createdAt: "desc" },
@@ -70,6 +72,12 @@ export async function driverLedger(
       orderBy: [{ paidAt: "desc" }, { createdAt: "desc" }],
       take: limit,
       include: { paystackPayment: { select: { reference: true, momoNetwork: true, phoneLast4: true, grossPesewas: true, feePesewas: true } } },
+    }),
+    prisma.driverDailyBonus.findMany({
+      where: { driverUserId, amountPesewas: { gt: 0 } },
+      orderBy: { day: "desc" },
+      take: limit,
+      select: { id: true, day: true, amountPesewas: true, riders: true, countedRiders: true },
     }),
   ]);
 
@@ -106,7 +114,8 @@ export async function driverLedger(
     ...credits.map((c) => ({
       id: c.id,
       kind: c.kind,
-      effectPesewas: -c.amountPesewas,
+      // A payout is money to the driver: it adds to what they owe (or takes off what CampusRide owes them).
+      effectPesewas: c.kind === "PAYOUT" ? c.amountPesewas : -c.amountPesewas,
       at: c.paidAt.toISOString(),
       rideId: null,
       route: null,
@@ -124,6 +133,25 @@ export async function driverLedger(
           ? "Paystack"
           : (adminName.get(c.recordedBy) ?? "Unknown admin")
         : null,
+    })),
+    ...bonuses.map((b) => ({
+      id: b.id,
+      kind: "BONUS" as const,
+      effectPesewas: -b.amountPesewas,
+      // Credited at the end of its day.
+      at: new Date(b.day.getTime() + 86_400_000 - 1).toISOString(),
+      rideId: null,
+      route: null,
+      method: null,
+      reference: null,
+      momoNetwork: null,
+      phoneLast4: null,
+      grossPesewas: null,
+      feePesewas: null,
+      isReversal: false,
+      waived: false,
+      note: options.forAdmin ? `Launch bonus ${b.day.toISOString().slice(0, 10)}: ${b.countedRiders} of ${b.riders} riders counted` : null,
+      recordedBy: null,
     })),
   ];
   return entries.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, limit);

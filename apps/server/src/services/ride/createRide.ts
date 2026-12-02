@@ -7,7 +7,7 @@ import { findActiveRideForRider } from "./activeRide";
 import { logger } from "../../lib/logger";
 import { assertCanBook } from "../launch/launchSettings";
 import { assertServiceOpen } from "../service/serviceHours";
-import { fareForNewBooking } from "./farePricing";
+import { bookingFare, roadMetersBetween } from "./farePricing";
 
 /** Rides in any of these statuses count as "active" — a rider may have at most one at a time. */
 export { ACTIVE_RIDE_STATUSES } from "./activeRide";
@@ -187,11 +187,13 @@ export async function createRide(prisma: PrismaClient, input: CreateRideInput) {
   const pins = pinColumns(pickupPin, dropoffPin, input.pickupNote ?? null);
 
   // The price is set now and locked on the booking (services/ride/farePricing.ts):
-  // Ride alone GH₵15 whoever comes; Shared GH₵7 / 14 / 18 for 1 / 2 / 3 seats,
-  // plus GH₵2 a seat between the north and south ends of campus.
-  const lockedFare = input.fromSchedule
-    ? input.fromSchedule.lockedFare
-    : await fareForNewBooking(prisma, type, occupancy, pickupPin, dropoffPin, input.shownFare);
+  // Ride alone GH₵15 whoever comes; Shared by the trip's road-distance band
+  // (GH₵8–13 a seat, less for 2–3 seats) while distance pricing is on, else
+  // the flat seat prices plus the far-trip surcharge. A scheduled seat keeps
+  // the price it was booked at. The road distance is kept on the seat.
+  const { lockedFare, tripMeters } = input.fromSchedule
+    ? { lockedFare: input.fromSchedule.lockedFare, tripMeters: roadMetersBetween(pickupPin, dropoffPin) }
+    : await bookingFare(prisma, type, occupancy, pickupPin, dropoffPin, input.shownFare).then((b) => ({ lockedFare: b.fare, tripMeters: b.tripMeters }));
 
   const ride = await prisma.ride.create({
     data: {
@@ -214,6 +216,7 @@ export async function createRide(prisma: PrismaClient, input: CreateRideInput) {
           dropoffZoneId,
           status: "WAITING",
           lockedFare,
+          tripMeters,
           seats: occupancy,
           ...pins,
         },

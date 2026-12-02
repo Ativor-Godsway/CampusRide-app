@@ -55,10 +55,11 @@ export interface Effect {
 
 /** Categories each kind of entry may use. */
 export const IN_CATEGORIES: readonly FinanceCategory[] = ["INVESTMENT", "COMMISSION", "OTHER"];
-export const OUT_CATEGORIES: readonly FinanceCategory[] = ["DRIVER_TOP_UPS", "MARKETING", "REGISTRATION_LEGAL", "SERVERS_APPS", "TRANSPORT", "OTHER"];
+export const OUT_CATEGORIES: readonly FinanceCategory[] = ["DRIVER_BONUS", "DRIVER_TOP_UPS", "MARKETING", "REGISTRATION_LEGAL", "SERVERS_APPS", "TRANSPORT", "OTHER"];
 
 export const CATEGORY_LABELS: Record<FinanceCategory, string> = {
   DRIVER_TOP_UPS: "Driver top-ups",
+  DRIVER_BONUS: "Driver launch bonus",
   MARKETING: "Marketing",
   REGISTRATION_LEGAL: "Registration & legal",
   SERVERS_APPS: "Servers & apps",

@@ -16,4 +16,5 @@ export const G = el("g");
 export const Line = el("line");
 export const Defs = el("defs");
 export const LinearGradient = el("linearGradient");
+export const RadialGradient = el("radialGradient");
 export const Stop = el("stop");

@@ -381,7 +381,7 @@ describe("the intro", () => {
     );
     expect(screen.getByText("Book your ride ahead")).toBeOnTheScreen();
     for (const t of ["Schedule ahead", "Join a car going your way", "Picked up on time"]) expect(screen.getByText(t)).toBeOnTheScreen();
-    expect(screen.getByText("Share with students heading the same way. From GH₵7.")).toBeOnTheScreen();
+    expect(screen.getByText("Share with students heading the same way. From GH₵8.")).toBeOnTheScreen();
     await act(async () => void (await fireEvent.press(screen.getByText("Don't show again"))));
     expect(onClose).toHaveBeenLastCalledWith("never");
     await act(async () => void (await fireEvent.press(screen.getByText("Maybe later"))));

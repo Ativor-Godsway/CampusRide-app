@@ -142,4 +142,15 @@ export type MomoNetwork = (typeof MOMO_NETWORKS)[number]["value"];
 export type CommissionPaymentStatus = "PENDING" | "SUCCESS" | "FAILED" | "ABANDONED" | "MISMATCH";
 
 /** What each kind of balance entry is called in the driver app and the admin site. */
-export type BalanceEntryKind = "COMMISSION" | "PAYMENT" | "WAIVER" | "ADJUSTMENT";
+export type BalanceEntryKind = "COMMISSION" | "PAYMENT" | "WAIVER" | "ADJUSTMENT" | "BONUS" | "PAYOUT";
+
+/**
+ * The balance in words (2026-12-03, launch bonus): above 0 the driver owes
+ * CampusRide; below 0 CampusRide owes the driver (their bonus was bigger than
+ * the commission), which an admin pays out.
+ */
+export function balanceHeadline(balancePesewas: number): { who: "DRIVER_OWES" | "CAMPUSRIDE_OWES" | "SETTLED"; text: string } {
+  if (balancePesewas > 0) return { who: "DRIVER_OWES", text: `You owe ${formatCedis(balancePesewas)}` };
+  if (balancePesewas < 0) return { who: "CAMPUSRIDE_OWES", text: `CampusRide owes you ${formatCedis(-balancePesewas)}` };
+  return { who: "SETTLED", text: "You're all paid up" };
+}

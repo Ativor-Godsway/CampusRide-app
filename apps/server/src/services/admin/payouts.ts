@@ -9,8 +9,11 @@ import { accraDay, daysIn, startOfAccraDay, type Period } from "./period";
  * drivers on top of their fares — the launch guarantee — and what each
  * driver made in all:
  *
- *   driver income = fares − commission due + top-ups
+ *   driver income = fares − commission due + top-ups + launch bonus
  *
+ * The launch bonus (2026-12-03, services/bonus) counts on its Accra day.
+ * Recording new top-ups is turned off (the bonus replaced the guarantee);
+ * top-ups already recorded still count.
  * Fares are the fares of the trips they completed (Ride.completedAt), the
  * same stored seat fares as everywhere else. Commission due is 0 while
  * commission is waived. A top-up counts on the Accra day it was for
@@ -85,6 +88,7 @@ export interface DriverIncomeRow {
   faresPesewas: number;
   commissionDuePesewas: number;
   topUpsPesewas: number;
+  bonusPesewas: number;
   incomePesewas: number;
 }
 
@@ -94,7 +98,18 @@ export interface DayIncomeRow {
   faresPesewas: number;
   commissionDuePesewas: number;
   topUpsPesewas: number;
+  bonusPesewas: number;
   incomePesewas: number;
+}
+
+/** The launch bonus earned on days in the period, by driver user id. */
+export async function bonusByDriver(prisma: PrismaClient, p: Period): Promise<Map<string, number>> {
+  const rows = await prisma.driverDailyBonus.groupBy({
+    by: ["driverUserId"],
+    where: { day: { gte: startOfAccraDay(accraDay(p.from))!, lt: p.to } },
+    _sum: { amountPesewas: true },
+  });
+  return new Map(rows.map((r) => [r.driverUserId, r._sum.amountPesewas ?? 0]));
 }
 
 /** Top-ups paid for days in the period (not removed), by driver user id. */
@@ -110,13 +125,14 @@ export async function topUpsByDriver(prisma: PrismaClient, p: Period): Promise<M
 /** The Payouts page: the period's top-ups, and fares + top-ups per driver and per day. */
 export async function payoutsReport(prisma: PrismaClient, p: Period) {
   const dayStart = startOfAccraDay(accraDay(p.from))!;
-  const [topUps, trips, drivers] = await Promise.all([
+  const [topUps, trips, drivers, bonuses] = await Promise.all([
     prisma.driverTopUp.findMany({
       where: { paidOn: { gte: dayStart, lt: p.to } },
       orderBy: [{ paidOn: "desc" }, { createdAt: "desc" }],
     }),
     loadCompletedTrips(prisma, p),
     prisma.driver.findMany({ select: { id: true, userId: true, plate: true, user: { select: { name: true, isReviewDemo: true } } } }),
+    prisma.driverDailyBonus.findMany({ where: { day: { gte: dayStart, lt: p.to }, amountPesewas: { gt: 0 } }, select: { driverUserId: true, day: true, amountPesewas: true } }),
   ]);
   const adminIds = [...new Set(topUps.flatMap((t) => [t.recordedBy, t.removedBy]).filter((x): x is string => Boolean(x)))];
   const admins = new Map((await prisma.user.findMany({ where: { id: { in: adminIds } }, select: { id: true, name: true } })).map((a) => [a.id, a.name]));
@@ -128,12 +144,12 @@ export async function payoutsReport(prisma: PrismaClient, p: Period) {
     let r = perDriver.get(userId);
     if (!r) {
       const d = driverBy.get(userId);
-      r = { userId, driverId: d?.id ?? null, name: d?.user.name ?? "Unknown driver", plate: d?.plate ?? null, trips: 0, riders: 0, faresPesewas: 0, commissionDuePesewas: 0, topUpsPesewas: 0, incomePesewas: 0 };
+      r = { userId, driverId: d?.id ?? null, name: d?.user.name ?? "Unknown driver", plate: d?.plate ?? null, trips: 0, riders: 0, faresPesewas: 0, commissionDuePesewas: 0, topUpsPesewas: 0, bonusPesewas: 0, incomePesewas: 0 };
       perDriver.set(userId, r);
     }
     return r;
   };
-  const perDay = new Map<string, DayIncomeRow>(daysIn(p).map((day) => [day, { day, trips: 0, faresPesewas: 0, commissionDuePesewas: 0, topUpsPesewas: 0, incomePesewas: 0 }]));
+  const perDay = new Map<string, DayIncomeRow>(daysIn(p).map((day) => [day, { day, trips: 0, faresPesewas: 0, commissionDuePesewas: 0, topUpsPesewas: 0, bonusPesewas: 0, incomePesewas: 0 }]));
   for (const t of trips) {
     if (!t.driverId || driverBy.get(t.driverId)?.user.isReviewDemo) continue;
     const r = driverRow(t.driverId);
@@ -153,8 +169,14 @@ export async function payoutsReport(prisma: PrismaClient, p: Period) {
     const d = perDay.get(accraDay(t.paidOn));
     if (d) d.topUpsPesewas += t.amountPesewas;
   }
-  for (const r of perDriver.values()) r.incomePesewas = r.faresPesewas - r.commissionDuePesewas + r.topUpsPesewas;
-  for (const d of perDay.values()) d.incomePesewas = d.faresPesewas - d.commissionDuePesewas + d.topUpsPesewas;
+  for (const b of bonuses) {
+    if (driverBy.get(b.driverUserId)?.user.isReviewDemo) continue;
+    driverRow(b.driverUserId).bonusPesewas += b.amountPesewas;
+    const d = perDay.get(accraDay(b.day));
+    if (d) d.bonusPesewas += b.amountPesewas;
+  }
+  for (const r of perDriver.values()) r.incomePesewas = r.faresPesewas - r.commissionDuePesewas + r.topUpsPesewas + r.bonusPesewas;
+  for (const d of perDay.values()) d.incomePesewas = d.faresPesewas - d.commissionDuePesewas + d.topUpsPesewas + d.bonusPesewas;
 
   const drv = [...perDriver.values()].sort((a, b) => b.incomePesewas - a.incomePesewas);
   const sum = (k: keyof DayIncomeRow) => drv.reduce((s, r) => s + (r[k as keyof DriverIncomeRow] as number), 0);
@@ -165,6 +187,7 @@ export async function payoutsReport(prisma: PrismaClient, p: Period) {
       faresPesewas: sum("faresPesewas"),
       commissionDuePesewas: sum("commissionDuePesewas"),
       topUpsPesewas: sum("topUpsPesewas"),
+      bonusPesewas: sum("bonusPesewas"),
       incomePesewas: sum("incomePesewas"),
       topUpCount: live.length,
     },

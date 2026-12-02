@@ -27,7 +27,12 @@ const NETWORK_LABEL: Record<MomoNetwork, string> = { MTN: "MTN", TELECEL: "Telec
 /** Under the amount: the limit, or how close to it the driver is. */
 function limitLine(data: DriverBalance): string {
   const owed = data.balancePesewas;
-  if (owed < 0) return `${formatCedis(-owed)} paid ahead: it counts against your next trips.`;
+  if (owed < 0) {
+    // 2026-12-03: below 0 is the launch bonus beyond the commission owed (or a payment ahead). CampusRide pays it out.
+    return (data.bonusPesewas ?? 0) > 0
+      ? "Your launch bonus is more than the commission you owe. CampusRide will pay you the difference."
+      : `${formatCedis(-owed)} paid ahead: it counts against your next trips.`;
+  }
   if (!data.rules.enforcementEnabled) return "Commission-free launch: you can keep driving whatever you owe.";
   if (data.blocked) return `You're at the ${formatCedis(data.rules.debtLimitPesewas)} limit. Pay to go online again.`;
   return data.warning ?? `Limit ${formatCedis(data.rules.debtLimitPesewas)}. At the limit you can't go online until you pay.`;
@@ -40,6 +45,9 @@ function limitLine(data: DriverBalance): string {
  * added on top ("Owed X + payment fee Y = Pay Z") so CampusRide receives X.
  * The driver approves on their phone; the screen waits until the server
  * says Paystack confirmed it. The full history is on the admin site.
+ *
+ * The December launch bonus (2026-12-03) is credited against what they owe:
+ * a bigger bonus shows "CampusRide owes you GH₵X", paid out by CampusRide.
  */
 export default function BalanceScreen() {
   const { data, isLoading, isError, refetch, isRefetching } = useDriverBalance();
@@ -92,11 +100,25 @@ export default function BalanceScreen() {
               {formatCedis(owed)}
             </Text>
           </>
+        ) : owed < 0 && (data.bonusPesewas ?? 0) > 0 ? (
+          <>
+            <Text variant="eyebrow" color="secondary">
+              CampusRide owes you
+            </Text>
+            <Text variant="display" color="brand" tabular accessibilityLabel={`CampusRide owes you ${formatCedis(-owed)}`}>
+              {formatCedis(-owed)}
+            </Text>
+          </>
         ) : (
           <Text variant="title2" accessibilityRole="header">
             You&apos;re all paid up
           </Text>
         )}
+        {(data.bonusPesewas ?? 0) > 0 ? (
+          <Text variant="caption" color="secondary">
+            {`Launch bonus so far ${formatCedis(data.bonusPesewas ?? 0)}${data.paidOutPesewas ? ` · paid to you ${formatCedis(data.paidOutPesewas)}` : ""}`}
+          </Text>
+        ) : null}
         {owed !== 0 ? (
           <Text variant="subhead" color={data.blocked ? "danger" : "secondary"}>
             {limitLine(data)}

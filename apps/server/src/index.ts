@@ -53,6 +53,7 @@ import { reviewDemoConfig } from "./services/reviewDemo/config";
 import { scheduleTick } from "./services/scheduled/dispatch";
 import { sweepExpiredHolds } from "./services/ride/movingFirst";
 import { sweepNextTrips } from "./services/ride/nextTrip";
+import { syncRecentBonuses } from "./services/bonus/compute";
 import { refreshScheduleSettings } from "./services/scheduled/settings";
 
 /** How often scheduled cars are moved along (offers, live requests, reminders, starts). */
@@ -320,6 +321,12 @@ async function bootstrap() {
 
   // Drivers' last positions (Home map cars) are kept in memory; old ones go.
   const livePositionSweep = setInterval(() => sweepLivePositions(), 60_000);
+  // The December launch bonus (services/bonus): brings today's rows up to
+  // date and freezes yesterday's, every 5 minutes (the driver card and the
+  // admin report also bring them up to date when they're opened).
+  const bonusSweep = setInterval(() => {
+    void syncRecentBonuses(prisma).catch((err) => app.log.warn({ err }, "launch bonus: sweep failed"));
+  }, 5 * 60_000);
 
   // Records for the admin dashboard (services/stats): the sampled location
   // trail written in one batch a minute (with drivers' sessions marked as
@@ -367,6 +374,7 @@ async function bootstrap() {
     launchPushCheck,
     serviceHoursTick,
     livePositionSweep,
+    bonusSweep,
     otpPurge,
     trailFlush,
     sessionTimeouts,

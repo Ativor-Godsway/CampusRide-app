@@ -100,6 +100,7 @@ always the one in the token.
 | `GET /driver/rides/active` | Yes | DRIVER | Own current trip. Riders' phone numbers only for riders still to be picked up or in the car. | account default |
 | `GET /driver/rides/history` | Yes | DRIVER | Own completed trips; place names only. Optional `since` lists only trips since then (at most 8 days back); the summary is always all time. | account default |
 | `GET /driver/balance` | Yes | DRIVER | Own commission balance, the rules (limit, warning, enforcement, fee), the payment quote, a payment still going, the latest payment or waiver, and the history. First brings own unfinished payments up to date with Paystack's verify endpoint (each at most every 10 s). No admin notes. | account default |
+| `GET /driver/bonus` | Yes | DRIVER | Own December launch bonus for today: riders carried, riders counted, the bonus so far, today's fares, the tiers and the first and last day. Brings own row for today up to date first. | account default |
 | `POST /driver/balance/payments` | Yes | DRIVER | Starts paying own whole balance through Paystack (MoMo charge, or the hosted checkout page). The amount is locked on the server; only the last 4 digits of the number are kept. | account default; plus 5 / 15 min |
 | `GET /driver/balance/payments/:reference` | Yes | DRIVER | One of own commission payments; while it's unfinished, asks Paystack's verify endpoint about own unfinished payments (each at most every 10 s), expires ones over 30 minutes old, and stops one overtaken by a waiver or another payment. Another driver's reference is "not found". | account default |
 | `POST /driver/balance/payments/:reference/otp` | Yes | DRIVER | The code a network asked for, for own payment. Another driver's reference is "not found". | account default; plus 5 / 15 min |
@@ -225,6 +226,7 @@ See [admin-and-secrets.md](admin-and-secrets.md).
 | `GET /admin/cash/payments` | Yes | ADMIN | The payments ledger by period and driver, with reversals. Paginated. | account default |
 | `POST /admin/cash/payments` | Yes | ADMIN | Records cash a driver handed over (amount, method, note, date). Never edited or deleted. Audit-logged (`cash.payment.record`). | account default; plus 60 changes / 15 min |
 | `POST /admin/cash/payments/:id/reverse` | Yes | ADMIN | Reverses a payment with a negative entry and a required reason; once per payment. Audit-logged (`cash.payment.reverse`). | account default; plus 60 changes / 15 min |
+| `POST /admin/cash/payouts` | Yes | ADMIN | Records money CampusRide paid a driver it owes (launch bonus beyond their commission); never more than it owes them now. Reversed like a payment. Audit-logged (`cash.payout.record`). | account default; plus 60 changes / 15 min |
 | `POST /admin/cash/waive-all` | Yes | ADMIN | Waives every driver's whole balance (a WAIVER row each) with a required reason. Audit-logged (`cash.waive.all`). | account default; plus 60 changes / 15 min |
 | `GET /admin/drivers/:id/ledger` | Yes | ADMIN | One driver's balance history: commissions, payments, waivers, reversals, with notes and who recorded each. | account default |
 | `POST /admin/drivers/:id/waive` | Yes | ADMIN | Waives some or all of one driver's balance (never more than owed) with a required reason. Audit-logged (`cash.waive`). | account default; plus 60 changes / 15 min |
@@ -234,13 +236,18 @@ See [admin-and-secrets.md](admin-and-secrets.md).
 | `GET /admin/commission-terms` | Yes | ADMIN | The commission rate, whether commission is waived and from which day, and the all-time waived / charged totals. | account default |
 | `PUT /admin/commission-terms` | Yes | ADMIN | Saves the rate (0–50%) and the waiver (on from a day not in the future, or off). On marks trips completed from that day as waived (owed by nobody). Audit-logged (`commission.terms`, before → after). | account default; plus 60 changes / 15 min |
 | `GET /admin/payouts` | Yes | ADMIN | The period's top-ups paid to drivers (with who recorded or removed each), and fares − commission due + top-ups per driver and per day. Cached 60 s per period. | account default |
-| `POST /admin/payouts` | Yes | ADMIN | Records a top-up paid to a driver (amount, day, MoMo or cash, note). Audit-logged (`payout.topup.record`). | account default; plus 60 changes / 15 min |
+| `GET /admin/bonus` | Yes | ADMIN | The launch bonus report for a period: per driver per day (riders, tier, bonus, fares, commission, net), per day, per week, and each driver's balance now. Brings today's and yesterday's rows up to date first. | account default |
+| `GET /admin/bonus/settings` | Yes | ADMIN | The launch bonus settings (on/off, tiers, first and last day, shortest trip, same-rider limit). | account default |
+| `PUT /admin/bonus/settings` | Yes | ADMIN | Saves the launch bonus settings (turned on with no first day: today). Audit-logged (`bonus.update`). | account default; plus 60 changes / 15 min |
+| `POST /admin/payouts` | Yes | ADMIN | Turned off (2026-12-03): always 410 `TOP_UPS_OFF` (the December launch bonus replaced top-ups). Records nothing. | account default; plus 60 changes / 15 min |
 | `POST /admin/payouts/:id/remove` | Yes | ADMIN | Removes a top-up recorded by mistake, with a required reason; the row is kept, marked removed. Audit-logged (`payout.topup.remove`). | account default; plus 60 changes / 15 min |
 | `GET /admin/settings/changes` | Yes | ADMIN | For each Settings section, the latest audit entry that changed it: when and which admin (by name). | account default |
 | `GET /admin/admins` | Yes | ADMIN | The admin accounts: name, masked phone, when added, which one is the caller. | account default |
 | `PATCH /admin/admins/:id` | Yes | ADMIN | Changes an admin account's display name (2–60 characters). Audit-logged (`admin.rename`, old → new). | account default; plus 60 changes / 15 min |
 | `GET /admin/far-pricing` | Yes | ADMIN | The two Shared prices (normal, far) and the places in each far end (North, South). | account default |
 | `PUT /admin/far-pricing` | Yes | ADMIN | Saves both Shared prices (GH₵1–100, far ≤ Ride alone) and exactly these far-end places (each North or South). New requests only. Audit-logged (`fares.update`). | account default; plus 60 changes / 15 min |
+| `PUT /admin/distance-pricing` | Yes | ADMIN | Saves the distance prices for Shared (on/off, bands and cut-offs, 2- and 3-seat discounts). New bookings only. Audit-logged (`fares.distance.update`). | account default; plus 60 changes / 15 min |
+| `POST /admin/distance-pricing/preview` | Yes | ADMIN | The road distance between two places (the Pricing page's preview). Read-only. | account default |
 | `GET /admin/zone-neighbours` | Yes | ADMIN | Zones in service, the neighbour pairs dispatch uses, and the suggested pairs (from where the zones are). | account default |
 | `PUT /admin/zone-neighbours` | Yes | ADMIN | Makes the neighbour pairs exactly these (every zone keeps at least one). Audit-logged (`zones.neighbours`). | account default; plus 60 changes / 15 min |
 | `GET /admin/refused-bookings` | Yes | ADMIN | Refused bookings in a period, per day and per reason, and the most refused pickup zones. Anonymous records only. Cached 60 s per period. | account default |
@@ -286,6 +293,7 @@ or wrong), sign-out, page view, file view and entry is in the activity log.
 | `POST /finance/entries` | Yes | ADMIN, FINANCE | Submits a locked entry (no route edits or deletes one; database triggers refuse it). Files must be the caller's own unused uploads. Sends the alert text. | 40 / 15 min |
 | `GET /investor/requests` | Yes | ADMIN, INVESTOR | One day's ride requests: place names, seats, fare, type, outcome, stage times, "Driver N" codes. No names, phones, plates, GPS points, notes or ids; `privacyGuard` refuses an answer with a personal field. | account default |
 | `GET /investor/kpis` | Yes | ADMIN, INVESTOR | The Overview KPIs (aggregates only). | account default |
+| `GET /investor/bonus` | Yes | ADMIN, INVESTOR | The launch bonus: totals per day and week and what CampusRide owes drivers (aggregates only, no names). | account default |
 | `GET /investor/supply-demand` | Yes | ADMIN, INVESTOR | Supply & demand (aggregates and zone names). | account default |
 | `GET /investor/cancellations` | Yes | ADMIN, INVESTOR | Cancellation counts and reasons, without the list of rides. | account default |
 | `GET /investor/refused-bookings` | Yes | ADMIN, INVESTOR | Refused bookings on Supply & demand: counts by reason and day, top pickup zones. Anonymous. | account default |

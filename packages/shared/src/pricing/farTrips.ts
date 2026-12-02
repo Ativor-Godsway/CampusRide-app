@@ -138,6 +138,10 @@ export interface FareQuote {
    * surcharge included. Absent from older servers.
    */
   sharedBySeats?: [number, number, number];
-  /** The trip goes between the north and south ends of campus (Shared costs more). */
+  /** The trip goes between the north and south ends of campus (Shared costs more). Always false when priced by distance. */
   farTrip: boolean;
+  /** How Shared was priced: by road distance (2026-12-03) or the flat seat prices. Absent from older servers. */
+  pricing?: "DISTANCE" | "FLAT";
+  /** The trip's road distance in metres, when priced by distance (null: couldn't be measured). */
+  distanceMeters?: number | null;
 }

@@ -157,7 +157,7 @@ describe("tips, cancel line, words", () => {
     expect(searchTips(status())).toEqual([
       "We'll notify you as soon as a driver accepts",
       "Be at the pickup: drivers wait 2½ min free",
-      "Shared rides from GH₵7",
+      "Shared rides from GH₵8",
       "Tip: shared rides fill up fastest near busy halls",
     ]);
     expect(searchTips(status({ freeWaitSeconds: 180 }))[1]).toBe("Be at the pickup: drivers wait 3 min free");

@@ -105,7 +105,9 @@ async function main() {
       const dropoff = { placeId: places.get(p.dropoff)!.id };
       const label = `${places.get(p.pickup)!.name} → ${places.get(p.dropoff)!.name}`;
       const q = await fetch(`${server}/rides/quote`, { method: "POST", headers, body: JSON.stringify({ pickup, dropoff }) });
-      const quote = q.ok ? ((await q.json()) as { fares: Record<"SHARED" | "LONE", number> }) : null;
+      const quote = q.ok ? ((await q.json()) as { fares: Record<"SHARED" | "LONE", number>; distanceMeters?: number | null }) : null;
+      // Priced by road distance (2026-12-03): the server says how far.
+      const km = typeof quote?.distanceMeters === "number" ? ` (${(quote.distanceMeters / 1000).toFixed(1)} km)` : "";
       const res = await fetch(`${server}/rides`, {
         method: "POST",
         headers,
@@ -114,7 +116,7 @@ async function main() {
       const clock = new Date().toLocaleTimeString("en-GB");
       const kind = p.type === "SHARED" ? "Shared    " : "Ride alone";
       if (res.status === 201) {
-        console.log(`  ${clock}  ✓ ${rider.name.padEnd(14)} ${kind} ${quote ? formatCedis(quote.fares[p.type]).padEnd(6) : "      "} ${label}`);
+        console.log(`  ${clock}  ✓ ${rider.name.padEnd(14)} ${kind} ${quote ? formatCedis(quote.fares[p.type]).padEnd(6) : "      "} ${label}${km}`);
       } else {
         const body = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
         console.log(`  ${clock}  ✗ ${rider.name.padEnd(14)} ${kind} ${label} — ${res.status} ${body.code ?? ""} ${body.error ?? ""}`);

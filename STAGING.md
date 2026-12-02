@@ -410,6 +410,43 @@ npm run staging:fake-schedule:cleanup
 
 It removes the fake riders' scheduled bookings, and any car only they were in, then the fake riders and their rides. Real staging accounts and their bookings stay. The tool and the cleanup refuse any database but staging.
 
+## Distance fares + December launch bonus (`distance-fares-december-bonus`)
+
+Migration `20261203120000_distance_fares_launch_bonus` (run `npm run staging:db:migrate` first). Staging's existing price row switches to distance pricing; the bonus starts **off**.
+
+### Distance fares
+
+1. Admin site → **Pricing** → **Shared by distance**: on, with the bands GH₵8 / 9 / 10 / 12 / 13 at 1.4 / 2.0 / 2.7 / 3.2 km. The preview shows a real trip ("Jean Nelson Aka Hall → James Quartey Building: 2.5 km · GH₵10 …").
+2. Rider app (staging): plan a short trip (Balme → Pentagon: GH₵8) and a long one (Bani → Jean Nelson: GH₵13). Choose a ride shows the band price; 2 seats = 2 × band − GH₵1, 3 seats = 3 × band − GH₵3; Ride alone stays GH₵15.
+3. Fake riders at the new prices (each line now shows the distance):
+
+```sh
+npm run staging:fake-requests -- --count 6 --minutes 2 --open-now
+```
+
+A Shared car with riders going different distances shows each rider's own fare on the driver's trip screen, and the right total at the end.
+
+### December launch bonus
+
+1. Admin site → **Payouts & commission → Bonus** → tick **On** → Save. The first day becomes today; drivers see "Ends Wed 9 Dec" (change **Last day** to extend it).
+2. Give a staging driver 13 riders today, then 2 more to watch the GH₵150 tier unlock (open the driver app's **Earnings** tab between the two):
+
+```sh
+npm run staging:fake-bonus -- --riders 13              # Yaw Staging (driver 11)
+npm run staging:fake-bonus -- --riders 2
+npm run staging:fake-bonus -- --driver 12 --riders 10  # Abena Staging
+```
+
+The card shows "13/15 riders: 2 more for GH₵150", then confetti and "+GH₵50 bonus unlocked". Earnings → Today lists fares, the bonus and the total; the balance row says **CampusRide owes you** once the bonus is more than the commission. On the admin site the Bonus tab lists each driver's day and the balance, with **Record payout**.
+
+### Clean up
+
+```sh
+npm run staging:fake-bonus -- --cleanup
+```
+
+It removes the fake riders, their trips and commission rows, and the driver's bonus row for today. Staging only.
+
 ## Fill moving cars first + auto-add (`fill-moving-cars-first`)
 
 A new Shared request goes first to the best car already on a trip going the same way. The limit is the scheduled-rides detour: 1 km / 5 min by default (admin Settings → Scheduled rides). With auto-add on, the rider joins at once and the driver can undo for 15 s. With it off, that driver alone gets the offer for 20 s. Only then does anyone else see the request.

@@ -1,5 +1,5 @@
 import { formatCedis } from "../format/currency";
-import { getSharedFarePerRider } from "../pricing/pricing";
+import { SHARED_FROM_PESEWAS } from "../pricing/distanceBands";
 import type { NearbyCar } from "./nearbyCars";
 import { parseRiderNextTrip, type RiderNextTrip } from "./nextTrip";
 
@@ -231,7 +231,7 @@ export function freeWaitWords(seconds: number): string {
 export function searchTips(status: RideSearchStatus | null): string[] {
   const tips = ["We'll notify you as soon as a driver accepts"];
   if (status?.freeWaitSeconds) tips.push(`Be at the pickup: drivers wait ${freeWaitWords(status.freeWaitSeconds)} free`);
-  tips.push(`Shared rides from ${formatCedis(getSharedFarePerRider(1))}`);
+  tips.push(`Shared rides from ${formatCedis(SHARED_FROM_PESEWAS)}`);
   tips.push("Tip: shared rides fill up fastest near busy halls");
   return tips;
 }

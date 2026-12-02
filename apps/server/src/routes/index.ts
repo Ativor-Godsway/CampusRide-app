@@ -32,6 +32,7 @@ import { registerAdminInsightRoutes } from "./adminInsights";
 import { registerAdminDispatchRoutes } from "./adminDispatch";
 import { registerAdminPeopleRoutes } from "./adminPeople";
 import { registerAdminMoneyRoutes } from "./adminMoney";
+import { registerAdminBonusRoutes } from "./adminBonus";
 import { registerAdminRideCancelRoutes } from "./adminRideCancel";
 import { registerDriverBalanceRoutes } from "./driverBalance";
 import { registerScheduledRoutes } from "./scheduled";
@@ -121,6 +122,7 @@ export function registerAllRoutes(
   registerAdminDispatchRoutes(app, prisma);
   registerAdminPeopleRoutes(app, prisma);
   registerAdminMoneyRoutes(app, prisma);
+  registerAdminBonusRoutes(app, prisma);
   registerAdminRideCancelRoutes(app, prisma);
   // Scheduled Shared rides: rider, driver and admin (services/scheduled).
   registerScheduledRoutes(app, prisma);

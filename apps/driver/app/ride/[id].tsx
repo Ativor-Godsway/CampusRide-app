@@ -113,6 +113,7 @@ import { useRiderAdded } from "../../lib/riderAdded";
 import { TripCompleteView, TripEndedView } from "../../components/trip/TripEndScreens";
 import { useDriverPresence } from "../../lib/presence";
 import { driverRideHistoryQueryKey, fetchRecentRideHistory } from "../../lib/earnings";
+import { driverBonusQueryKey } from "../../lib/bonus";
 import { nextTripQueryKey, useNextTrip, useNextTripChanges } from "../../lib/nextTrip";
 import { QueuedNextTripCard } from "../../components/trip/QueuedNextTripCard";
 
@@ -639,6 +640,10 @@ export default function TripScreen() {
     queryFn: fetchRecentRideHistory,
     enabled: finished,
   });
+  // The launch bonus card (Earnings) counts this trip now, not at its next minute.
+  useEffect(() => {
+    if (finished) void queryClient.invalidateQueries({ queryKey: driverBonusQueryKey });
+  }, [finished, queryClient]);
   const today = history.data ? todayEarnings(history.data.rides) : null;
 
   // "Find next trip": Home, online (going online if the driver had gone offline).

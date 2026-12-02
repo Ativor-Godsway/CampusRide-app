@@ -9,6 +9,7 @@ import { accraDay, periodKey, startOfAccraDay } from "../services/admin/period";
 import { getCommissionTerms } from "../services/commission/settings";
 import { FEED_STATUSES, requestsFeed, type FeedStatus } from "../services/investor/requestsFeed";
 import { periodOr400 } from "./adminDashboard";
+import { bonusTotals } from "../services/bonus/report";
 import { cancellationsBody, supplyDemandBody } from "./adminInsights";
 import { refusedBookingsBody } from "./adminDispatch";
 import { scheduledDayForAdmin, scheduledTomorrow } from "../services/scheduled/admin";
@@ -81,6 +82,13 @@ export function registerInvestorRoutes(app: FastifyInstance, prisma: PrismaClien
       return { generatedAt: new Date().toISOString(), launchDay: LAUNCH_DAY, ...(await loadKpis(prisma, p, terms.rateBps)) };
     });
     return reply.send(body);
+  });
+
+  /** The December launch bonus: totals per day and week, and what CampusRide owes drivers. No names. */
+  app.get("/investor/bonus", { ...gate, schema: SCHEMAS.period }, async (request, reply) => {
+    const p = periodOr400(request.query, reply);
+    if (!p) return;
+    return reply.send(await bonusTotals(prisma, accraDay(p.from), accraDay(new Date(p.to.getTime() - 1))));
   });
 
   app.get("/investor/supply-demand", { ...gate, schema: SCHEMAS.period }, async (request, reply) => {

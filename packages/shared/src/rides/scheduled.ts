@@ -897,7 +897,7 @@ export function shouldShowScheduleIntro(input: {
 
 export const SCHEDULE_INTRO_STEPS = [
   { key: "ahead", title: "Schedule ahead", body: "Pick the time you need to be there, today or tomorrow." },
-  { key: "join", title: "Join a car going your way", body: "Share with students heading the same way. From GH₵7." },
+  { key: "join", title: "Join a car going your way", body: "Share with students heading the same way. From GH₵8." },
   { key: "ontime", title: "Picked up on time", body: "Your driver is confirmed early, and we remind you before pickup." },
 ] as const;
 

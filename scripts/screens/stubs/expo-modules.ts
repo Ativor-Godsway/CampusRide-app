@@ -98,6 +98,7 @@ export const notifications = {
   getPermissionsAsync: () => resolved(pushPermission()),
   requestPermissionsAsync: () => resolved(pushPermission()),
   setNotificationChannelAsync: () => resolved(null),
+  setNotificationCategoryAsync: () => resolved(null),
   setNotificationHandler: noop,
   useLastNotificationResponse: () => null,
 };

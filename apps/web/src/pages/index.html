@@ -4,7 +4,7 @@
       <p class="eyebrow">University of Ghana, Legon</p>
       <h1 id="hero-title">Rides around Legon, at a fare you know.</h1>
       <p class="lede">
-        Share a car for {{sharedFare}} or have one to yourself for {{loneFare}}. You see the fare
+        Share a car from {{sharedFare}} or have one to yourself for {{loneFare}}. You see the fare
         before you book, and pay your driver in cash.
       </p>
       {{riderStores}}
@@ -64,8 +64,8 @@
           <h3>Shared</h3>
           <span class="tag">Best value</span>
         </div>
-        <p class="price"><span class="price-amount">{{sharedFare}}</span> <span class="price-unit">per rider</span></p>
-        <p>Up to {{maxSharedRiders}} riders going your way share the car. Your fare never goes up when others join.</p>
+        <p class="price"><span class="price-unit">from</span> <span class="price-amount">{{sharedFare}}</span> <span class="price-unit">a seat</span></p>
+        <p>Up to {{maxSharedRiders}} riders going your way share the car. The fare depends on how far you go, and never goes up when others join.</p>
       </article>
       <article class="price-card">
         <div class="price-top">
@@ -193,11 +193,11 @@
     <div class="faq-list">
       <details name="faq">
         <summary>How do I pay?</summary>
-        <p>In cash, to your driver, at the end of the trip. A shared ride is {{sharedFare}} per rider and Ride alone is {{loneFare}}; the app shows the fare before you book. Please carry small change.</p>
+        <p>In cash, to your driver, at the end of the trip. A shared ride is from {{sharedFare}} a seat, by distance, and Ride alone is {{loneFare}}; the app shows the exact fare before you book. Please carry small change.</p>
       </details>
       <details name="faq">
         <summary>How do shared rides work?</summary>
-        <p>Other riders going your way can join your car, up to {{maxSharedRiders}} riders in total. Each pays {{sharedFare}}, and your fare never goes up because others join. If you'd rather not share, choose Ride alone.</p>
+        <p>Other riders going your way can join your car, up to {{maxSharedRiders}} riders in total. Each pays their own fare, from {{sharedFare}} by distance, and your fare never goes up because others join. If you'd rather not share, choose Ride alone.</p>
       </details>
       <details name="faq">
         <summary>How do you keep riders safe?</summary>
