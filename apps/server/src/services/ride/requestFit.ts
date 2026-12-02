@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient, Ride, RidePassenger } from "@prisma/client";
+import { notInHeadStartWhere } from "./movingHeadStart";
 import { liveDriverWhere } from "../zones/driverLiveness";
 import { searchWindowMs } from "./searchWindow";
 import {
@@ -97,10 +98,11 @@ export function openRequestWhere(now: Date): Prisma.RideWhereInput {
 
 /**
  * Fill moving cars first (services/ride/movingFirst.ts): a request offered to
- * one moving car only is hidden from every other driver until its hold ends.
+ * a moving car is hidden from every other driver for its short head start
+ * only (services/ride/movingHeadStart.ts), then everyone can see it.
  */
 export function notHeldFrom(driverUserId: string, now: Date): Prisma.RideWhereInput {
-  return { OR: [{ movingHoldUntil: null }, { movingHoldUntil: { lte: now } }, { movingHoldDriverId: driverUserId }] };
+  return { OR: [...notInHeadStartWhere(now).OR!, { movingHoldDriverId: driverUserId }] };
 }
 
 /** Leaves out what this driver declined. A timed-out pop-up (TIMED_OUT) doesn't count; rows from before offers (no reason) were declines. */

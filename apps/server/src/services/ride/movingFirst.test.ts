@@ -1,8 +1,9 @@
 /**
  * Fill moving cars first + auto-add (services/ride/movingFirst.ts): a new
  * live Shared request goes first to the best compatible car already on a
- * trip — added at once (auto-add, with Undo) or offered to that driver only
- * for 20 s — and only then to everyone else.
+ * trip — added at once (auto-add, with Undo) or offered to that driver with
+ * a 20 s pop-up, theirs alone for a short head start only — then to
+ * everyone else as well, first to accept wins.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
@@ -22,7 +23,9 @@ import { prisma } from "../../db/prisma";
 import { signAccessToken } from "../auth/tokens";
 import { createTestDriver, createTestUser, getThreeTestZones } from "./testFixtures";
 import { broadcastRide, claimIfOpen } from "./dispatch";
-import { expireHold, releaseHold, undoAutoAdd, UndoAddError } from "./movingFirst";
+import { endHeadStart, expireHold, releaseHold, sweepExpiredHolds, undoAutoAdd, UndoAddError } from "./movingFirst";
+import { MOVING_HEAD_START_SECONDS } from "./movingHeadStart";
+import * as rideSocket from "../../realtime/rideSocket";
 import { requestsForDriver } from "./requestFit";
 import { seatCancelledBy } from "./cancels";
 import { setMovingFirstForTests } from "./searchWindow";
@@ -211,8 +214,8 @@ describe("auto-add on (the default)", () => {
   });
 });
 
-describe("auto-add off: an exclusive 20 s offer", () => {
-  it("idle drivers don't see it or take it while it's held; declined → normal dispatch at once", async () => {
+describe("auto-add off: a 20 s offer with a short head start", () => {
+  it("idle drivers don't see it or take it during the head start; declined → normal dispatch at once", async () => {
     const d = await driver({ autoAdd: false });
     await movingCar(d.id);
     const idle = await driver();
@@ -229,6 +232,60 @@ describe("auto-add off: an exclusive 20 s offer", () => {
     await releaseHold(prisma, req.id, d.id, "DECLINED");
     expect(await reload(req.id)).toMatchObject({ movingStep: "DECLINED", movingHoldDriverId: null, movingHoldUntil: null });
     expect((await requestsForDriver(prisma, idle.id)).map((r) => r.id)).toContain(req.id);
+  });
+
+  it("a head start, never a hold: once it's over everyone who can take it gets it, while the moving car's pop-up stays open; first to accept wins", async () => {
+    const d = await driver({ autoAdd: false });
+    await movingCar(d.id);
+    const idleA = await driver();
+    const idleB = await driver();
+    const req = await request();
+    await broadcastRide(prisma, req.id);
+    expect(await reload(req.id)).toMatchObject({ movingStep: "OFFERED", movingHoldDriverId: d.id });
+    expect(await claimIfOpen(prisma, req.id, idleA.id)).toBeNull();
+    // Too early: the head start isn't over yet.
+    expect(await endHeadStart(prisma, req.id)).toBe(false);
+    const broadcasts = vi.spyOn(rideSocket, "emitDriverBroadcast").mockImplementation(() => {});
+    const closed = vi.spyOn(rideSocket, "emitOfferClosed").mockImplementation(() => {});
+    try {
+      // MOVING_HEAD_START_SECONDS + 1 later: the pop-up still has about 14 s.
+      const shift = (MOVING_HEAD_START_SECONDS + 1) * 1000;
+      const held = await reload(req.id);
+      await prisma.ride.update({ where: { id: req.id }, data: { movingHoldUntil: new Date(held.movingHoldUntil!.getTime() - shift) } });
+      // The sweep (a timer lost to a restart) ends it the same way, once.
+      expect(await sweepExpiredHolds(prisma)).toBe(0);
+      expect(await endHeadStart(prisma, req.id)).toBe(false);
+
+      // Both idle drivers at once, in one broadcast; the moving car isn't sent a second pop-up.
+      const sent = broadcasts.mock.calls.map(([ids]) => ids).find((ids) => ids.includes(idleA.id)) ?? [];
+      expect(sent).toEqual(expect.arrayContaining([idleA.id, idleB.id]));
+      expect(sent).not.toContain(d.id);
+      // The moving car's offer is still open.
+      expect(await reload(req.id)).toMatchObject({ movingStep: "OFFERED", movingHoldDriverId: d.id });
+      expect((await requestsForDriver(prisma, idleB.id)).map((r) => r.id)).toContain(req.id);
+
+      // An idle driver accepts first: theirs; the others' pop-ups close.
+      const claim = await app.inject({
+        method: "POST",
+        url: `/rides/${req.id}/claim`,
+        headers: { authorization: `Bearer ${signAccessToken({ userId: idleA.id, role: "DRIVER" })}` },
+        payload: {},
+      });
+      expect(claim.statusCode).toBe(200);
+      expect(await reload(req.id)).toMatchObject({ status: "MATCHED", driverId: idleA.id });
+      await vi.waitFor(() => {
+        const to = closed.mock.calls.filter(([, p]) => p.rideId === req.id).flatMap(([ids]) => ids);
+        expect(to).toEqual(expect.arrayContaining([idleB.id, d.id]));
+      });
+      expect(await claimIfOpen(prisma, req.id, idleB.id)).toBeNull();
+      // The moving car's pop-up running out later changes nothing and sends nothing.
+      broadcasts.mockClear();
+      expect(await expireHold(prisma, req.id, new Date(Date.now() + 21_000))).toBe(false);
+      expect(broadcasts).not.toHaveBeenCalled();
+    } finally {
+      broadcasts.mockRestore();
+      closed.mockRestore();
+    }
   });
 
   it("no answer in 20 s: EXPIRED, then normal dispatch", async () => {

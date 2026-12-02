@@ -22,6 +22,7 @@ import type { SearchScope } from "@rida/shared";
 import { forgetSearch, noteSearchDispatched, noteSearchOfferedTo } from "./searchProgress";
 import { pushSearchStatus } from "./searchStatus";
 import { runMovingCarsFirst } from "./movingFirst";
+import { inHeadStart, notInHeadStartSql } from "./movingHeadStart";
 import { nextTripClosed, runNextTripFallback, startQueuedNextTrip } from "./nextTrip";
 import { nextTripEnabled } from "./searchWindow";
 import type { NEXT_TRIP_ACCEPTED_VIA } from "@rida/shared";
@@ -109,6 +110,8 @@ export async function driversOfferedTo(prisma: PrismaClient, ride: RequestRow): 
  */
 export interface DispatchPlan {
   driverIds: string[];
+  /** Of driverIds, the drivers with no trip (the rest are Shared cars it fits). */
+  freeIds: string[];
   scope: SearchScope;
   carsChecked: number;
 }
@@ -145,7 +148,7 @@ export async function dispatchPlan(prisma: PrismaClient, ride: RequestRow): Prom
     scope = "campus";
   }
   const fitting = await carsThatFitRequest(prisma, ride, new Date(), considered);
-  return { driverIds: [...new Set([...free, ...fitting])], scope, carsChecked: considered.size };
+  return { driverIds: [...new Set([...free, ...fitting])], freeIds: free, scope, carsChecked: considered.size };
 }
 
 /**
@@ -167,8 +170,9 @@ export function closeOffer(
   void recordOffersClosed(prisma, ride.id, reason, reason === "TAKEN" ? (ride.driverId ?? null) : null);
   // The admin live map stops showing it as waiting.
   noteRequestClosed(ride.id);
-  // A busy driver it was offered to, or queued on, as their next trip hears at once.
-  if (reason !== "TAKEN") void nextTripClosed(prisma, ride.id).catch((err) => logger.warn("next trip: close failed", { rideId: ride.id, err }));
+  // Busy drivers it was offered to, or queued on, as their next trip hear at once
+  // (TAKEN too: a free driver took it while next-trip offers were open).
+  void nextTripClosed(prisma, ride.id).catch((err) => logger.warn("next trip: close failed", { rideId: ride.id, err }));
   void prisma.driver
     .findMany({
       where: { isOnline: true, isApproved: true, user: { isReviewDemo: ride.isReviewDemo ?? false } },
@@ -204,13 +208,19 @@ export async function broadcastRide(prisma: PrismaClient, rideId: string) {
   if (ride.status === "REQUESTED" && ride.nextTripDriverId) return [];
   // The search ends exactly when its window does, not at the next sweep.
   if (ride.status === "REQUESTED") scheduleRequestExpiry(prisma, ride.id, ride.broadcastStartedAt ?? ride.createdAt);
-  // Fill moving cars first (services/ride/movingFirst.ts): while one moving
-  // car has it, nobody else is offered it; a new Shared request goes to the
-  // best compatible moving car before anyone else.
-  if (ride.status === "REQUESTED" && ride.movingHoldUntil && ride.movingHoldUntil > new Date()) return [];
+  // Fill moving cars first (services/ride/movingFirst.ts) is a short head
+  // start, never a hold: the best moving car gets a new Shared request for
+  // MOVING_HEAD_START_SECONDS, then this broadcast runs again (its timer) and
+  // everyone who can take it gets it, while the moving car's pop-up stays open.
+  if (ride.status === "REQUESTED" && inHeadStart(ride)) return [];
   if (ride.status === "REQUESTED" && ride.movingStep === null && ride.type === "SHARED" && (await runMovingCarsFirst(prisma, ride.id))) return [];
   const plan = await dispatchPlan(prisma, ride);
   const eligible = plan.driverIds.map((userId) => ({ userId }));
+  // The moving car whose pop-up for it is still open already has it on screen: no second pop-up or push.
+  const pinged =
+    ride.movingHoldDriverId && ride.movingHoldUntil && ride.movingHoldUntil > new Date()
+      ? plan.driverIds.filter((id) => id !== ride.movingHoldDriverId)
+      : plan.driverIds;
   // The rider's search screen: who has it, how far it went, what was checked.
   if (ride.status === "REQUESTED") {
     noteSearchDispatched(ride.id, (ride.broadcastStartedAt ?? ride.createdAt).getTime(), plan);
@@ -243,19 +253,19 @@ export async function broadcastRide(prisma: PrismaClient, rideId: string) {
     .then((drivers) => emitBoardChanged(drivers.map((d) => d.userId)))
     .catch((err) => logger.warn("board refresh failed", { rideId: ride.id, err }));
 
-  if (eligible.length > 0) {
+  // Every driver who can take it gets it at the same time; the first to accept wins (claimIfOpen / addRiderToCar).
+  if (pinged.length > 0) {
     const payload = broadcastPayload(ride, ride.pickupZone.name, ride.dropoffZone.name);
-    emitDriverBroadcast(
-      eligible.map((d) => d.userId),
-      payload,
-    );
+    emitDriverBroadcast(pinged, payload);
     // Drivers whose app is in the background or closed get it as a push.
-    notifyRideRequest(prisma, ride.id, eligible.map((d) => d.userId), payload.pickupPlaceName!);
-    // Stats: who it was offered to, and when (services/stats/rideOffers.ts).
-    void recordOffers(prisma, ride.id, eligible.map((d) => d.userId));
-  } else if (ride.status === "REQUESTED" && !ride.isReviewDemo && nextTripEnabled()) {
-    // Nobody free and no car with space: the closest busy driver, as their next trip.
-    await runNextTripFallback(prisma, ride.id, new Date(), plan.driverIds).catch((err) =>
+    notifyRideRequest(prisma, ride.id, pinged, payload.pickupPlaceName!);
+  }
+  // Stats: who it was offered to, and when (services/stats/rideOffers.ts).
+  if (eligible.length > 0) void recordOffers(prisma, ride.id, eligible.map((d) => d.userId));
+  if (ride.status === "REQUESTED" && !ride.isReviewDemo && plan.freeIds.length === 0 && nextTripEnabled()) {
+    // Nobody free: every eligible busy driver at once, as their next trip
+    // (alongside any Shared car it fits, which already has it above).
+    await runNextTripFallback(prisma, ride.id, new Date(), plan).catch((err) =>
       logger.warn("next trip: fallback failed", { rideId: ride.id, err }),
     );
   }
@@ -386,8 +396,8 @@ export async function claimIfOpen(
       "acceptedVia" = ${acceptedVia}
     WHERE id = ${rideId} AND status = 'REQUESTED' AND "driverId" IS NULL
       AND "isReviewDemo" = (SELECT u."isReviewDemo" FROM "User" u WHERE u.id = ${driverId})
-      -- Offered to one moving car only (services/ride/movingFirst.ts): nobody else may take it yet.
-      AND ("movingHoldUntil" IS NULL OR "movingHoldUntil" <= now() OR "movingHoldDriverId" = ${driverId})
+      -- A moving car's head start (services/ride/movingHeadStart.ts): nobody else may take it for those seconds.
+      AND (${notInHeadStartSql()} OR "movingHoldDriverId" = ${driverId})
       -- Queued on a busy driver as their next trip (services/ride/nextTrip.ts): theirs alone.
       AND ("nextTripDriverId" IS NULL OR "nextTripDriverId" = ${driverId})
     RETURNING *`;

@@ -30,7 +30,7 @@ import { requireAuth } from "../middleware/auth";
 import { isValidDriverPhotoUrl } from "../services/uploads/cloudinarySignature";
 import { config } from "../config";
 import { claimIfOpen, reofferToDriver } from "../services/ride/dispatch";
-import { NextTripError, acceptNextTrip, nextTripStateOf, passNextTripOffer, releaseNextTrip } from "../services/ride/nextTrip";
+import { NextTripError, acceptNextTrip, hasNextTripOffer, nextTripStateOf, passNextTripOffer, releaseNextTrip } from "../services/ride/nextTrip";
 import { paidFareTotal, requestFare, type RideKind } from "../services/ride/fares";
 import { ACCEPTED_VIA, departRide, addRiderToCar, FILLABLE_STATUSES, type AcceptedVia } from "../services/ride/assembly";
 import { getStoredZoneRoutes, getZoneAdjacency, getZoneMap, servedZoneId } from "../services/zones/zoneCache";
@@ -853,8 +853,8 @@ export function registerDriverRoutes(app: FastifyInstance, prisma: PrismaClient)
       create: { rideId, driverUserId: userId, reason },
     });
     void recordOfferAnswer(prisma, rideId, userId, reason === "TIMED_OUT" ? "TIMED_OUT" : "DECLINED");
-    // A next-trip offer (services/ride/nextTrip.ts), passed on: the next closest busy driver now.
-    if (ride.nextTripOfferDriverId === userId) {
+    // A next-trip offer (services/ride/nextTrip.ts), passed on: this driver leaves the round.
+    if (hasNextTripOffer(rideId, userId)) {
       void passNextTripOffer(prisma, rideId, userId).catch((err) => request.log.warn({ err, rideId }, "next trip: pass failed"));
     }
     // The exclusive moving-car offer, passed on: normal dispatch now, not after the hold.
