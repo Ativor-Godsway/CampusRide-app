@@ -35,18 +35,23 @@ import { noteSearchOfferedTo } from "./searchProgress";
 import { pushSearchStatus } from "./searchStatus";
 import { nextTripEnabled, searchWindowMs } from "./searchWindow";
 import { ACTIVE_DRIVER_STATUSES } from "./stateMachine";
+import { inHeadStart, notInHeadStartWhere } from "./movingHeadStart";
 
 /**
  * Next trip offers (2026-12-01; rules and wording: @rida/shared rides/nextTrip.ts).
  *
- * A fallback only. broadcastRide runs dispatch exactly as before; when the
- * plan reaches NOBODY (no live free driver nearby or on campus, no car with
- * space that passes the detour check) and no moving car holds it, the
- * request is offered to ONE busy driver: the one whose current trip ends
- * closest to the pickup. They have the usual offer seconds
- * (DRIVER_OFFER_SECONDS); declined or run out, the next closest. Meanwhile
- * the request stays on the board and in free drivers' lists as usual, so a
- * driver who comes free can still take it.
+ * For when nobody is free. broadcastRide runs dispatch as before; when the
+ * plan reaches no FREE driver (nobody live with no trip, nearby or on
+ * campus) and no moving car has its head start, the request is offered to
+ * EVERY eligible busy driver at once (2026-12-02; it used to be one at a
+ * time, closest first), alongside any Shared car it fits, which already has
+ * it as a normal offer. One round: they all have the usual offer seconds
+ * (DRIVER_OFFER_SECONDS) and the first to accept wins; the others' pop-ups
+ * close. A decline takes only that driver out; when nobody in the round is
+ * left, or the round runs out, the busy drivers not yet offered it (one who
+ * started a trip since, say) get the next round. Meanwhile the request stays
+ * on the board and in free drivers' lists as usual, so a driver who comes
+ * free can still take it.
  *
  * Accepted, it is queued (Ride.nextTripDriverId): still REQUESTED with no
  * driver, so the rider can cancel for free, but hidden from everyone else
@@ -56,8 +61,15 @@ import { ACTIVE_DRIVER_STATUSES } from "./stateMachine";
  *
  * Who is offered one: live, approved drivers on a trip whose app shows next
  * trips (features header), who haven't declined this request, haven't got a
- * next trip queued and aren't looking at another next-trip offer. A driver
- * with one queued gets no new riders added and no further offers.
+ * next trip queued, aren't looking at another next-trip offer (the app shows
+ * one at a time) and weren't just offered it as a Shared car it fits. A
+ * driver with one queued gets no new riders added and no further offers.
+ *
+ * The round's drivers are kept in memory (Ride.nextTripOfferUntil marks a
+ * round as open; Ride.nextTripOfferDriverId, from the one-at-a-time days, is
+ * no longer written). A restart forgets an open round: the drivers' apps
+ * refetch and close the pop-up, and the sweep offers it again once the
+ * round's time is up.
  *
  * The admin switch (Settings → Dispatch) stops new offers at once; trips
  * already queued still start, and the sweep still looks after them.
@@ -68,9 +80,42 @@ const MAX_QUEUE_MS = NEXT_TRIP_MAX_QUEUE_MINUTES * 60_000;
 
 /** Drivers already offered this request as a next trip in this search (memory; a restart forgets, harmlessly). */
 const tried = new Map<string, Set<string>>();
-/** The pickup estimate of each open offer, for the queued row ("rideId:driver"). */
-const offerEta = new Map<string, number>();
-const timers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** An open round of next-trip offers for one request: who has it on screen (with their pickup estimate) and until when. */
+interface Round {
+  until: number;
+  drivers: Map<string, number>;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+const rounds = new Map<string, Round>();
+
+/** The busy drivers this request's open next-trip round is on screen for (none when no round is open). */
+export function nextTripOfferedTo(rideId: string): string[] {
+  return [...(rounds.get(rideId)?.drivers.keys() ?? [])];
+}
+
+/** Whether this driver has this request open as a next-trip offer. */
+export function hasNextTripOffer(rideId: string, driverUserId: string): boolean {
+  return rounds.get(rideId)?.drivers.has(driverUserId) ?? false;
+}
+
+/** The request whose next-trip offer this driver has on screen, if any. */
+function openOfferOf(driverUserId: string, now: number): { rideId: string; until: number; minutes: number } | null {
+  for (const [rideId, round] of rounds) {
+    const minutes = round.drivers.get(driverUserId);
+    if (minutes !== undefined && round.until > now) return { rideId, until: round.until, minutes };
+  }
+  return null;
+}
+
+/** Ends a round in memory (its timer too). The drivers it was still open for. */
+function endRound(rideId: string): string[] {
+  const round = rounds.get(rideId);
+  if (!round) return [];
+  if (round.timer) clearTimeout(round.timer);
+  rounds.delete(rideId);
+  return [...round.drivers.keys()];
+}
 
 // ─── The driver's app can show a next trip ──────────────────────────────────
 
@@ -94,9 +139,7 @@ export function markNextTripAppForTests(driverUserId: string): void {
 export function resetNextTripForTests(): void {
   appDrivers.clear();
   tried.clear();
-  offerEta.clear();
-  for (const t of timers.values()) clearTimeout(t);
-  timers.clear();
+  for (const id of [...rounds.keys()]) endRound(id);
 }
 
 // ─── Reading ────────────────────────────────────────────────────────────────
@@ -171,8 +214,8 @@ export async function minutesToPickupFor(prisma: PrismaClient, driverUserId: str
 }
 
 /**
- * The busy drivers this request could be offered to as a next trip, closest
- * first (from where their current trip ends to the pickup).
+ * The busy drivers this request could be offered to as a next trip, soonest
+ * at the pickup first (finishing their current trip, then driving there).
  */
 export async function busyDriversFor(prisma: PrismaClient, request: RequestRow, now: Date = new Date()) {
   const zones = await getZoneMap(prisma);
@@ -201,30 +244,23 @@ export async function busyDriversFor(prisma: PrismaClient, request: RequestRow, 
       !car.passengers.some((p) => p.riderId === request.riderId && p.status !== "CANCELLED" && p.status !== "DROPPED_OFF"),
   );
   if (possible.length === 0) return [];
-  // One next-trip offer at a time per driver.
-  const offering = new Set(
-    (
-      await prisma.ride.findMany({
-        where: {
-          id: { not: request.id },
-          status: "REQUESTED",
-          nextTripOfferDriverId: { in: possible.map((c) => c.driverId!) },
-          nextTripOfferUntil: { gt: now },
-        },
-        select: { nextTripOfferDriverId: true },
-      })
-    ).map((r) => r.nextTripOfferDriverId),
-  );
+  // One next-trip offer at a time per driver (their app shows one).
+  const offering = new Set<string>();
+  for (const [rideId, round] of rounds) {
+    if (rideId !== request.id && round.until > now.getTime()) for (const id of round.drivers.keys()) offering.add(id);
+  }
   const out: Array<{ driverUserId: string; toPickupMeters: number; minutesToPickup: number }> = [];
   const seen = new Set<string>();
   for (const car of possible) {
-    if (offering.has(car.driverId) || seen.has(car.driverId!)) continue;
+    if (offering.has(car.driverId!) || seen.has(car.driverId!)) continue;
     const est = estimateFor(car, pickup, zones);
     if (!est) continue;
     seen.add(car.driverId!);
     out.push({ driverUserId: car.driverId!, toPickupMeters: est.toPickupMeters, minutesToPickup: est.minutesToPickup });
   }
-  return out.sort((a, b) => a.toPickupMeters - b.toPickupMeters || a.minutesToPickup - b.minutesToPickup);
+  // Soonest at the pickup first (it used to be "trip ends closest", which put a
+  // driver who hadn't picked up their own rider yet ahead of one about to finish).
+  return out.sort((a, b) => a.minutesToPickup - b.minutesToPickup || a.toPickupMeters - b.toPickupMeters);
 }
 
 type OfferRide = RequestRow & { pickupZone: { name: string }; dropoffZone: { name: string } };
@@ -262,23 +298,24 @@ const OFFER_INCLUDE = {
 
 /** GET /driver/next-trip: the open offer to this driver and their queued next trip. */
 export async function nextTripStateOf(prisma: PrismaClient, driverUserId: string, now: Date = new Date()): Promise<NextTripState> {
+  const open = openOfferOf(driverUserId, now.getTime());
   const [offered, queued] = await Promise.all([
-    prisma.ride.findFirst({
-      where: { status: "REQUESTED", driverId: null, nextTripDriverId: null, nextTripOfferDriverId: driverUserId, nextTripOfferUntil: { gt: now } },
-      include: OFFER_INCLUDE,
-    }),
+    open
+      ? prisma.ride.findFirst({
+          where: { id: open.rideId, status: "REQUESTED", driverId: null, nextTripDriverId: null, nextTripOfferUntil: { gt: now } },
+          include: OFFER_INCLUDE,
+        })
+      : null,
     prisma.ride.findFirst({
       where: { status: "REQUESTED", driverId: null, nextTripDriverId: driverUserId },
       include: OFFER_INCLUDE,
       orderBy: { nextTripQueuedAt: "asc" },
     }),
   ]);
-  const offerMinutes = offered
-    ? (offerEta.get(`${offered.id}:${driverUserId}`) ?? (await minutesToPickupFor(prisma, driverUserId, offered)) ?? 1)
-    : 0;
+  const offerMinutes = offered ? (open?.minutes ?? (await minutesToPickupFor(prisma, driverUserId, offered)) ?? 1) : 0;
   const queuedMinutes = queued ? ((await minutesToPickupFor(prisma, driverUserId, queued)) ?? queued.nextTripEtaMin ?? 1) : 0;
   return {
-    offer: offered && !queued ? offerView(offered, offerMinutes, offered.nextTripOfferUntil!) : null,
+    offer: offered && open && !queued ? offerView(offered, offerMinutes, new Date(open.until)) : null,
     queued: queued ? queuedView(queued, queuedMinutes) : null,
   };
 }
@@ -302,34 +339,39 @@ function changed(driverUserId: string, rideId: string, change: NextTripChange): 
 
 // ─── Offering ───────────────────────────────────────────────────────────────
 
+/** Who normal dispatch reached just now (broadcastRide passes its plan; else worked out here). */
+type Reached = { driverIds: readonly string[]; freeIds: readonly string[] };
+
 /**
- * The fallback for one request: when nobody else can take it, offer it to
- * the closest busy driver not yet tried. The driver offered, or null (it
- * wasn't needed, wasn't allowed, or there is nobody to offer it to).
- * `driverIdsNow`: who normal dispatch just offered it to, when the caller
- * already knows (broadcastRide); else worked out here.
+ * Next-trip offers for one request: when no free driver has it, every
+ * eligible busy driver not yet offered it gets it at once, in one round.
+ * The drivers offered (empty: it wasn't needed, wasn't allowed, a round is
+ * already open, or there is nobody to offer it to).
  */
 export async function runNextTripFallback(
   prisma: PrismaClient,
   rideId: string,
   now: Date = new Date(),
-  driverIdsNow?: readonly string[],
-): Promise<string | null> {
-  if (!nextTripEnabled()) return null;
+  reachedNow?: Reached,
+): Promise<string[]> {
+  if (!nextTripEnabled()) return [];
   const ride = await prisma.ride.findUnique({ where: { id: rideId }, include: OFFER_INCLUDE });
-  if (!ride || ride.status !== "REQUESTED" || ride.driverId || ride.isReviewDemo) return null;
+  if (!ride || ride.status !== "REQUESTED" || ride.driverId || ride.isReviewDemo) return [];
   // Scheduled rides are unchanged: live requests only.
-  if (ride.booking !== "LIVE") return null;
-  if (ride.nextTripDriverId) return null;
-  if (ride.nextTripOfferUntil && ride.nextTripOfferUntil > now) return null;
-  if (ride.movingHoldUntil && ride.movingHoldUntil > now) return null;
-  if (now.getTime() - (ride.broadcastStartedAt ?? ride.createdAt).getTime() >= searchWindowMs()) return null;
-  // Fallback only: a free driver or a car with space has it.
-  const reached = driverIdsNow ?? (await dispatchPlan(prisma, ride)).driverIds;
-  if (reached.length > 0) return null;
+  if (ride.booking !== "LIVE") return [];
+  if (ride.nextTripDriverId) return [];
+  // One round at a time.
+  if (ride.nextTripOfferUntil && ride.nextTripOfferUntil > now) return [];
+  if (inHeadStart(ride, now)) return [];
+  if (now.getTime() - (ride.broadcastStartedAt ?? ride.createdAt).getTime() >= searchWindowMs()) return [];
+  // A free driver has it: they take it now, no need to queue it behind a trip.
+  const reached = reachedNow ?? (await dispatchPlan(prisma, ride));
+  if (reached.freeIds.length > 0) return [];
 
-  const [best] = await busyDriversFor(prisma, ride, now);
-  if (!best) return null;
+  // Shared cars it fits already have it as an add-to-car offer: not a next trip as well.
+  const already = new Set(reached.driverIds);
+  const busy = (await busyDriversFor(prisma, ride, now)).filter((b) => !already.has(b.driverUserId));
+  if (busy.length === 0) return [];
   const until = new Date(now.getTime() + offerMs());
   const { count } = await prisma.ride.updateMany({
     where: {
@@ -339,86 +381,105 @@ export async function runNextTripFallback(
       nextTripDriverId: null,
       OR: [{ nextTripOfferUntil: null }, { nextTripOfferUntil: { lte: now } }],
     },
-    data: { nextTripOfferDriverId: best.driverUserId, nextTripOfferUntil: until },
+    data: { nextTripOfferDriverId: null, nextTripOfferUntil: until },
   });
-  if (count === 0) return null;
+  if (count === 0) return [];
 
-  const driverUserId = best.driverUserId;
+  const ids = busy.map((b) => b.driverUserId);
+  endRound(rideId);
+  const round: Round = { until: until.getTime(), drivers: new Map(busy.map((b) => [b.driverUserId, b.minutesToPickup])), timer: null };
+  rounds.set(rideId, round);
   const triedHere = tried.get(rideId) ?? new Set<string>();
-  triedHere.add(driverUserId);
+  for (const id of ids) triedHere.add(id);
   tried.set(rideId, triedHere);
-  offerEta.set(`${rideId}:${driverUserId}`, best.minutesToPickup);
 
-  const offer = offerView(ride, best.minutesToPickup, until);
-  emitToDrivers([driverUserId], DRIVER_EVENTS.NEXT_TRIP_OFFER, offer);
-  // Their app may be in the background (navigating in a maps app).
-  if (isPushEnabled()) {
-    void sendPush(prisma, {
-      userIds: [driverUserId],
-      kind: "NEXT_TRIP_OFFER",
-      rideId,
-      text: { schedule: { title: "Next trip offer", body: `${offer.pickupName} → ${offer.dropoffName} · ${nextTripOfferLine(offer)}` } },
-      dedupeKey: `next-trip:${rideId}:${driverUserId}`,
-    });
+  const started = (ride.broadcastStartedAt ?? ride.createdAt).getTime();
+  for (const b of busy) {
+    const offer = offerView(ride, b.minutesToPickup, until);
+    emitToDrivers([b.driverUserId], DRIVER_EVENTS.NEXT_TRIP_OFFER, offer);
+    // Their app may be in the background (navigating in a maps app).
+    if (isPushEnabled()) {
+      void sendPush(prisma, {
+        userIds: [b.driverUserId],
+        kind: "NEXT_TRIP_OFFER",
+        rideId,
+        text: { schedule: { title: "Next trip offer", body: `${offer.pickupName} → ${offer.dropoffName} · ${nextTripOfferLine(offer)}` } },
+        dedupeKey: `next-trip:${rideId}:${b.driverUserId}`,
+      });
+    }
+    noteSearchOfferedTo(rideId, started, b.driverUserId);
   }
-  void recordOffers(prisma, rideId, [driverUserId], now);
-  noteSearchOfferedTo(rideId, (ride.broadcastStartedAt ?? ride.createdAt).getTime(), driverUserId);
+  void recordOffers(prisma, rideId, ids, now);
   pushSearchStatus(prisma, rideId);
 
-  const key = `${rideId}:${driverUserId}`;
-  const previous = timers.get(key);
-  if (previous) clearTimeout(previous);
-  const timer = setTimeout(() => {
-    timers.delete(key);
-    void expireNextTripOffer(prisma, rideId, driverUserId).catch((err) => logger.warn("next trip: expiry failed", { rideId, err }));
+  round.timer = setTimeout(() => {
+    round.timer = null;
+    void expireNextTripOffer(prisma, rideId).catch((err) => logger.warn("next trip: expiry failed", { rideId, err }));
   }, offerMs() + 500);
-  timer.unref?.();
-  timers.set(key, timer);
-  logger.info("next trip: offered", { rideId, driverUserId, minutesToPickup: best.minutesToPickup });
-  return driverUserId;
+  round.timer.unref?.();
+  logger.info("next trip: offered", { rideId, drivers: ids.length });
+  return ids;
 }
 
-function clearTimer(rideId: string, driverUserId: string): void {
-  const key = `${rideId}:${driverUserId}`;
-  const t = timers.get(key);
-  if (t) clearTimeout(t);
-  timers.delete(key);
-}
-
-/** The offer ran out with no answer: the next closest busy driver. True if it had run out. */
-export async function expireNextTripOffer(prisma: PrismaClient, rideId: string, driverUserId: string, now: Date = new Date()): Promise<boolean> {
+/**
+ * The round ran out with nobody accepting: every pop-up still open closes,
+ * and the busy drivers not yet offered it get the next round. True if it had
+ * run out.
+ */
+export async function expireNextTripOffer(prisma: PrismaClient, rideId: string, now: Date = new Date()): Promise<boolean> {
   const { count } = await prisma.ride.updateMany({
-    where: { id: rideId, nextTripOfferDriverId: driverUserId, nextTripOfferUntil: { lte: now } },
+    where: { id: rideId, nextTripOfferUntil: { lte: now } },
     data: { nextTripOfferDriverId: null, nextTripOfferUntil: null },
   });
-  clearTimer(rideId, driverUserId);
-  offerEta.delete(`${rideId}:${driverUserId}`);
   if (count === 0) return false;
-  changed(driverUserId, rideId, "OFFER_CLOSED");
-  void recordOfferAnswer(prisma, rideId, driverUserId, "TIMED_OUT", now);
+  for (const driverUserId of endRound(rideId)) {
+    changed(driverUserId, rideId, "OFFER_CLOSED");
+    void recordOfferAnswer(prisma, rideId, driverUserId, "TIMED_OUT", now);
+  }
   await runNextTripFallback(prisma, rideId, now);
   return true;
 }
 
-/** The busy driver declined (or their pop-up ran out): the next closest at once. True if they held the offer. */
+/**
+ * A busy driver declined (or their pop-up ran out): only they leave the
+ * round. When nobody in it is left, the round ends and the next one starts.
+ * True if they had it open.
+ */
 export async function passNextTripOffer(prisma: PrismaClient, rideId: string, driverUserId: string, now: Date = new Date()): Promise<boolean> {
-  const { count } = await prisma.ride.updateMany({
-    where: { id: rideId, nextTripOfferDriverId: driverUserId },
+  const round = rounds.get(rideId);
+  if (!round?.drivers.delete(driverUserId)) return false;
+  if (round.drivers.size > 0) return true;
+  endRound(rideId);
+  await prisma.ride.updateMany({
+    where: { id: rideId, nextTripDriverId: null, nextTripOfferUntil: { not: null } },
     data: { nextTripOfferDriverId: null, nextTripOfferUntil: null },
   });
-  clearTimer(rideId, driverUserId);
-  offerEta.delete(`${rideId}:${driverUserId}`);
-  if (count === 0) return false;
   await runNextTripFallback(prisma, rideId, now);
   return true;
 }
 
 // ─── Accepting, starting, giving back ───────────────────────────────────────
 
+/** Why this driver's accept was refused, in words for their pop-up. */
+async function acceptRefusal(prisma: PrismaClient, rideId: string, driverUserId: string): Promise<NextTripError> {
+  const [gone, queuedAlready] = await Promise.all([
+    prisma.ride.findUnique({ where: { id: rideId }, select: { status: true, driverId: true, nextTripDriverId: true } }),
+    hasQueuedNextTrip(prisma, driverUserId),
+  ]);
+  if (queuedAlready) return new NextTripError("NEXT_TRIP_ALREADY_QUEUED", "You already have a next trip. Finish this trip and that one first.", 409);
+  if (!gone || gone.status === "CANCELLED") return new NextTripError("RIDE_NOT_AVAILABLE", "The rider cancelled this request.", 409);
+  // Another driver accepted first: a free driver took it, or another busy driver queued it.
+  if (gone.driverId || gone.nextTripDriverId || gone.status !== "REQUESTED") {
+    return new NextTripError("RIDE_NOT_AVAILABLE", "Already taken by another driver.", 409);
+  }
+  return new NextTripError("NEXT_TRIP_OFFER_CLOSED", "This offer has closed.", 409);
+}
+
 /**
- * The busy driver accepts the offer: queued on them, in one conditional
- * UPDATE that only succeeds while they hold the offer and have no other
- * next trip queued. If their trip already ended, it starts at once.
+ * A busy driver accepts the offer: queued on them, in one conditional UPDATE
+ * that only succeeds while nobody has taken or queued it yet (first to
+ * accept wins) and they have no other next trip queued. If their trip
+ * already ended, it starts at once.
  */
 export async function acceptNextTrip(
   prisma: PrismaClient,
@@ -426,28 +487,20 @@ export async function acceptNextTrip(
   driverUserId: string,
 ): Promise<{ started: Ride | null; queued: QueuedNextTrip | null }> {
   if (!nextTripEnabled()) throw new NextTripError("NEXT_TRIP_OFF", "Next trips are switched off right now.", 409);
-  const eta = offerEta.get(`${rideId}:${driverUserId}`) ?? null;
+  // Only a driver this request's open round is on screen for (first to accept wins, in the UPDATE below).
+  const eta = rounds.get(rideId)?.drivers.get(driverUserId) ?? null;
+  if (eta === null) throw await acceptRefusal(prisma, rideId, driverUserId);
   const rows = await prisma.$queryRaw<Ride[]>`
     UPDATE "Ride" SET "nextTripDriverId" = ${driverUserId}, "nextTripQueuedAt" = now(), "nextTripEtaMin" = ${eta},
       "nextTripOfferDriverId" = NULL, "nextTripOfferUntil" = NULL
     WHERE id = ${rideId} AND status = 'REQUESTED' AND "driverId" IS NULL AND "nextTripDriverId" IS NULL
-      AND "nextTripOfferDriverId" = ${driverUserId}
       -- One queued next trip per driver.
       AND NOT EXISTS (SELECT 1 FROM "Ride" q WHERE q."nextTripDriverId" = ${driverUserId} AND q.status = 'REQUESTED' AND q."driverId" IS NULL)
     RETURNING *`;
   const ride = rows[0];
-  if (!ride) {
-    const [gone, queuedAlready] = await Promise.all([
-      prisma.ride.findUnique({ where: { id: rideId }, select: { status: true, driverId: true, cancelReason: true } }),
-      hasQueuedNextTrip(prisma, driverUserId),
-    ]);
-    if (queuedAlready) throw new NextTripError("NEXT_TRIP_ALREADY_QUEUED", "You already have a next trip. Finish this trip and that one first.", 409);
-    if (!gone || gone.status === "CANCELLED") throw new NextTripError("RIDE_NOT_AVAILABLE", "The rider cancelled this request.", 409);
-    if (gone.driverId || gone.status !== "REQUESTED") throw new NextTripError("RIDE_NOT_AVAILABLE", "Already taken by another driver.", 409);
-    throw new NextTripError("NEXT_TRIP_OFFER_CLOSED", "This offer has closed.", 409);
-  }
-  clearTimer(rideId, driverUserId);
-  offerEta.delete(`${rideId}:${driverUserId}`);
+  if (!ride) throw await acceptRefusal(prisma, rideId, driverUserId);
+  // The rest of the round: their pop-ups close now ("taken"), whatever screen they're on.
+  for (const other of endRound(rideId)) if (other !== driverUserId) changed(other, rideId, "OFFER_CLOSED");
   logger.info("next trip: queued", { rideId, driverUserId, minutesToPickup: eta });
 
   // Nobody else is offered it now: lists, pop-ups and the board drop it.
@@ -531,12 +584,10 @@ export async function releaseNextTrip(
 
 /** The rider cancelled a request queued on (or offered to) a busy driver: that driver hears at once. */
 export async function nextTripClosed(prisma: PrismaClient, rideId: string): Promise<void> {
-  const ride = await prisma.ride.findUnique({ where: { id: rideId }, select: { nextTripDriverId: true, nextTripOfferDriverId: true, status: true } });
+  const ride = await prisma.ride.findUnique({ where: { id: rideId }, select: { nextTripDriverId: true, status: true } });
   if (!ride || ride.status === "REQUESTED") return;
-  if (ride.nextTripOfferDriverId) {
-    clearTimer(rideId, ride.nextTripOfferDriverId);
-    changed(ride.nextTripOfferDriverId, rideId, "OFFER_CLOSED");
-  }
+  // Every busy driver it was still on screen for (taken by a free driver, cancelled, timed out).
+  for (const driverUserId of endRound(rideId)) changed(driverUserId, rideId, "OFFER_CLOSED");
   // A trip that started from the queue keeps nextTripDriverId: it isn't "closed".
   if (ride.nextTripDriverId && ride.status === "CANCELLED") {
     changed(ride.nextTripDriverId, rideId, "CANCELLED");
@@ -548,7 +599,7 @@ export async function nextTripClosed(prisma: PrismaClient, rideId: string): Prom
 // ─── The sweep (every 30 s, index.ts) ───────────────────────────────────────
 
 /**
- * - offers whose timer was lost (a restart): the next driver;
+ * - rounds whose timer was lost (a restart): the next round;
  * - queued trips whose driver is free (a start that was missed) start now;
  *   whose driver went offline, or hasn't finished in
  *   NEXT_TRIP_MAX_QUEUE_MINUTES: back to normal search;
@@ -558,10 +609,10 @@ export async function nextTripClosed(prisma: PrismaClient, rideId: string): Prom
  */
 export async function sweepNextTrips(prisma: PrismaClient, now: Date = new Date()): Promise<void> {
   const lost = await prisma.ride.findMany({
-    where: { status: "REQUESTED", nextTripOfferDriverId: { not: null }, nextTripOfferUntil: { lt: new Date(now.getTime() - 2000) } },
-    select: { id: true, nextTripOfferDriverId: true },
+    where: { status: "REQUESTED", nextTripOfferUntil: { lt: new Date(now.getTime() - 2000) } },
+    select: { id: true },
   });
-  for (const r of lost) await expireNextTripOffer(prisma, r.id, r.nextTripOfferDriverId!, now);
+  for (const r of lost) await expireNextTripOffer(prisma, r.id, now);
 
   const queued = await prisma.ride.findMany({
     where: { status: "REQUESTED", driverId: null, nextTripDriverId: { not: null } },
@@ -591,7 +642,7 @@ export async function sweepNextTrips(prisma: PrismaClient, now: Date = new Date(
       booking: "LIVE",
       isReviewDemo: false,
       OR: [{ nextTripOfferUntil: null }, { nextTripOfferUntil: { lte: now } }],
-      AND: [{ OR: [{ movingHoldUntil: null }, { movingHoldUntil: { lte: now } }] }],
+      AND: [notInHeadStartWhere(now)],
     },
     select: { id: true },
     orderBy: { createdAt: "asc" },

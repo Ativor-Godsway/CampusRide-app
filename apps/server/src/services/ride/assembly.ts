@@ -1,4 +1,5 @@
 import type { PrismaClient, Prisma } from "@prisma/client";
+import { notInHeadStartSql } from "./movingHeadStart";
 import { PRICING, seatsTaken, type RidePinFields } from "@rida/shared";
 import {
   NextTripQueuedError,
@@ -139,8 +140,10 @@ export async function addRiderToCar(
             FROM (SELECT id, "movingHoldDriverId" AS "heldBy", "movingHoldUntil" AS "heldUntil" FROM "Ride" WHERE id = ${requestRideId}) before
             WHERE r.id = before.id AND r.id = ${requestRideId} AND r.status = 'REQUESTED' AND r."driverId" IS NULL AND r.type = 'SHARED'
               AND r."isReviewDemo" = ${anchor.isReviewDemo}
-              -- Offered to one moving car only: nobody else may add it yet.
-              AND (r."movingHoldUntil" IS NULL OR r."movingHoldUntil" <= now() OR r."movingHoldDriverId" = ${driverId})
+              -- A moving car's head start (services/ride/movingHeadStart.ts): nobody else may add it for those seconds.
+              AND (${notInHeadStartSql("r")} OR r."movingHoldDriverId" = ${driverId})
+              -- Queued on a busy driver as their next trip (services/ride/nextTrip.ts): theirs alone.
+              AND r."nextTripDriverId" IS NULL
             RETURNING r.*, before."heldBy", before."heldUntil"
           )
           SELECT closed.*, (

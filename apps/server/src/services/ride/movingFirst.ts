@@ -35,6 +35,7 @@ import { requestFare } from "./fares";
 import { announceRiderAdded, detourCheck } from "./riderAdded";
 import { driverPoint, loadMergeContext, passesMergeCheck, seatFit, type RequestRow } from "./requestFit";
 import { movingFirstSettings } from "./searchWindow";
+import { MOVING_HEAD_START_SECONDS, headStartCutoff, inHeadStart } from "./movingHeadStart";
 
 /**
  * Fill moving cars first (2026-11-28; rules: @rida/shared rides/movingCar.ts).
@@ -45,16 +46,21 @@ import { movingFirstSettings } from "./searchWindow";
  * scheduled-rides limits to its remaining route, least added route wins:
  * - auto-add ON (their choice, else the admin default) and an app that shows
  *   it: the rider is added at once; the driver can Undo for 15 s;
- * - otherwise an exclusive offer for 20 s: the request is held for that
- *   driver (Ride.movingHoldDriverId/Until) and hidden from everyone else.
- * Declined, expired or undone (Ride.movingStep DECLINED / EXPIRED / UNDONE):
- * normal dispatch at once. No compatible car: NONE, normal dispatch.
+ * - otherwise an offer with a 20 s pop-up (Ride.movingHoldDriverId/Until),
+ *   of which only the first MOVING_HEAD_START_SECONDS are theirs alone
+ *   (services/ride/movingHeadStart.ts). Then normal dispatch broadcasts it
+ *   to everyone who can take it while their pop-up stays open: first to
+ *   accept wins. It never waits the full 20 s for one driver (2026-12-02).
+ * Declined or undone within the head start: normal dispatch at once. No
+ * compatible car: NONE, normal dispatch.
  */
 
 const OFFER_MS = MOVING_OFFER_SECONDS * 1000;
 const UNDO_MS = AUTO_ADD_UNDO_SECONDS * 1000;
 /** The pickup estimate of an open exclusive offer, for the rider's "Pickup in about 4 min" once accepted. */
 const offerEta = new Map<string, number>();
+/** Requests already broadcast to everyone when their head start ended (memory: a restart broadcasts again at expiry). */
+const broadcastAfterHeadStart = new Set<string>();
 
 type Zones = Awaited<ReturnType<typeof loadMergeContext>>["zones"];
 
@@ -230,7 +236,7 @@ function joinedPush(prisma: PrismaClient, riderId: string, carId: string, driver
   });
 }
 
-/** Exclusive offer: held for this driver for 20 s (their trip screen's add pop-up), then normal dispatch. */
+/** The offer: this driver's 20 s pop-up on their trip screen, theirs alone for the head start, then everyone's too. */
 async function offerExclusive(prisma: PrismaClient, ride: RequestRow, driverUserId: string, fit: MovingFit, now: Date): Promise<boolean> {
   const until = new Date(now.getTime() + OFFER_MS);
   const { count } = await prisma.ride.updateMany({
@@ -252,34 +258,60 @@ async function offerExclusive(prisma: PrismaClient, ride: RequestRow, driverUser
   }
   // The trip screen's list refetches and pops the add up with its 20 s clock.
   emitRequestsChanged(driverUserId);
+  setTimeout(() => void endHeadStart(prisma, ride.id).catch((err) => logger.warn("moving first: head start end failed", { err })), MOVING_HEAD_START_SECONDS * 1000 + 300).unref?.();
   setTimeout(() => void expireHold(prisma, ride.id).catch((err) => logger.warn("moving first: expiry failed", { err })), OFFER_MS + 500).unref?.();
   return true;
 }
 
-/** The hold ran out with no answer: EXPIRED, and normal dispatch. */
+/** The head start is over and the moving car hasn't answered: everyone who can take it gets it now. */
+export async function endHeadStart(prisma: PrismaClient, rideId: string, now: Date = new Date()): Promise<boolean> {
+  const ride = await prisma.ride.findUnique({ where: { id: rideId }, select: { status: true, movingStep: true, movingHoldUntil: true } });
+  if (ride?.status !== "REQUESTED" || ride.movingStep !== "OFFERED" || broadcastAfterHeadStart.has(rideId)) return false;
+  if (inHeadStart(ride, now)) return false;
+  broadcastAfterHeadStart.add(rideId);
+  await broadcastRide(prisma, rideId);
+  return true;
+}
+
+/** Normal dispatch for a request whose moving-car offer ended, unless the head start already sent it everywhere. */
+async function broadcastUnlessDone(prisma: PrismaClient, rideId: string): Promise<void> {
+  if (broadcastAfterHeadStart.delete(rideId)) return;
+  await broadcastRide(prisma, rideId);
+}
+
+/** The moving car's pop-up ran out with no answer: EXPIRED (and normal dispatch, if the head start didn't already do it). */
 export async function expireHold(prisma: PrismaClient, rideId: string, now: Date = new Date()): Promise<boolean> {
   const { count } = await prisma.ride.updateMany({
     where: { id: rideId, status: "REQUESTED", movingStep: "OFFERED", movingHoldUntil: { lte: now } },
     data: { movingStep: "EXPIRED", movingHoldDriverId: null, movingHoldUntil: null },
   });
   offerEta.delete(rideId);
-  if (count > 0) await broadcastRide(prisma, rideId);
+  if (count > 0) await broadcastUnlessDone(prisma, rideId);
+  else broadcastAfterHeadStart.delete(rideId);
   return count > 0;
 }
 
-/** The held driver declined (or let it run out on their screen): normal dispatch at once. */
+/** The moving car declined (or let it run out on their screen): normal dispatch at once, if it hasn't gone out already. */
 export async function releaseHold(prisma: PrismaClient, rideId: string, driverUserId: string, why: "DECLINED" | "EXPIRED"): Promise<boolean> {
   const { count } = await prisma.ride.updateMany({
     where: { id: rideId, status: "REQUESTED", movingStep: "OFFERED", movingHoldDriverId: driverUserId },
     data: { movingStep: why, movingHoldDriverId: null, movingHoldUntil: null },
   });
   offerEta.delete(rideId);
-  if (count > 0) await broadcastRide(prisma, rideId);
+  if (count > 0) await broadcastUnlessDone(prisma, rideId);
   return count > 0;
 }
 
-/** Holds whose timer was lost (a restart): released by the timeout sweep. */
+/**
+ * Timers lost to a restart, from the timeout sweep: a head start that is
+ * over goes to everyone now; a pop-up that ran out is released.
+ */
 export async function sweepExpiredHolds(prisma: PrismaClient, now: Date = new Date()): Promise<number> {
+  const pastHeadStart = await prisma.ride.findMany({
+    where: { status: "REQUESTED", movingStep: "OFFERED", movingHoldUntil: { gte: now, lte: headStartCutoff(now) } },
+    select: { id: true },
+  });
+  for (const r of pastHeadStart) await endHeadStart(prisma, r.id, now);
   const rows = await prisma.ride.findMany({
     where: { status: "REQUESTED", movingStep: "OFFERED", movingHoldUntil: { lt: new Date(now.getTime() - 2000) } },
     select: { id: true },
@@ -390,6 +422,7 @@ export function installAutoAddAppMarker(app: import("fastify").FastifyInstance, 
 /** Tests only. */
 export function resetAutoAddAppMarksForTests(): void {
   markedApps.clear();
+  broadcastAfterHeadStart.clear();
 }
 
 /** How much a request adds to this car's remaining route (the board's "On your way · +3 min"), or null. */
