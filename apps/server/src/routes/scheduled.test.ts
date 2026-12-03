@@ -41,7 +41,18 @@ async function as(role: "RIDER" | "DRIVER" | "ADMIN") {
 /** Service hours as they were, put back after (today-only slots would otherwise depend on the time of day). */
 let savedHours: Awaited<ReturnType<typeof prisma.serviceHoursSetting.findUnique>> = null;
 
+/**
+ * A fixed clock inside service hours: 10:00 Accra (UTC) on today's date, so
+ * today always has bookable slots, whatever time the suite runs (it failed
+ * after closing time, with no slots left today). Only Date is faked: timers,
+ * the database and the test timeouts run on real time; the date is today's
+ * so rows the database stamps itself fall on the same day.
+ */
+const FIXED_NOW = new Date(`${new Date().toISOString().slice(0, 10)}T10:00:00.000Z`);
+
 beforeAll(async () => {
+  vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+  vi.setSystemTime(FIXED_NOW);
   savedHours = await prisma.serviceHoursSetting.findUnique({ where: { id: "service" } });
   const open = { overrideMode: "OPEN" as const, overrideUntil: null, blockWhenNoDrivers: false };
   await prisma.serviceHoursSetting.upsert({ where: { id: "service" }, create: { id: "service", weekly: DEFAULT_WEEKLY_SCHEDULE as unknown as object, ...open }, update: open });
@@ -69,6 +80,7 @@ afterAll(async () => {
   } else await prisma.serviceHoursSetting.deleteMany({ where: { id: "service" } });
   clearServiceHoursCache();
   await app.close();
+  vi.useRealTimers();
 });
 
 /** Today's latest bookable slot (far from every cutoff; tomorrow's cars wait for their day: services/scheduled/tomorrow.test.ts). */
