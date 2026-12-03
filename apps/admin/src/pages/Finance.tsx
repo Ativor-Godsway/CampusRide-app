@@ -209,6 +209,17 @@ export function FinancePage() {
               <StatTile label="Money out" value={cedis(s.totals.outPesewas)} />
               <StatTile label="Transfers" value={cedis(s.totals.transferredPesewas)} note="Between accounts (not in or out)" />
               <StatTile label="Balances to check" value={String(s.mismatches.open)} noteTone={s.mismatches.open ? "warn" : undefined} note={s.mismatches.open ? "Shown in red until a correction clears it" : "Every balance matches"} />
+              {s.drivers ? (
+                <>
+                  <StatTile
+                    label="Owed to drivers"
+                    value={cedis(s.drivers.owedToDriversPesewas)}
+                    noteTone={s.drivers.owedToDriversPesewas ? "warn" : undefined}
+                    note={s.drivers.driversOwed ? `${s.drivers.driversOwed} drivers: launch bonus beyond their commission, to pay out (Payouts → Bonus)` : "Nothing to pay out"}
+                  />
+                  <StatTile label="Launch bonus" value={cedis(s.drivers.bonusPesewas)} note={`Earned in this period · drivers owe ${cedis(s.drivers.owedByDriversPesewas)} commission`} />
+                </>
+              ) : null}
             </TileRow>
             <div className="grid-2">
               <Section title="Spend by category">

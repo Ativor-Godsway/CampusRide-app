@@ -288,10 +288,11 @@ describe("the home page matches the code", () => {
     const shared = formatCedis(pricing.sharedFare);
     const lone = formatCedis(pricing.loneFare);
     const driverShare = formatCedis(pricing.loneFare - Math.round((pricing.loneFare * pricing.commissionPct) / 100));
-    assert.ok(home().includes(`<span class="price-amount">${shared}</span> <span class="price-unit">per rider</span>`));
+    assert.equal(shared, "GH₵8");
+    assert.ok(home().includes(`<span class="price-unit">from</span> <span class="price-amount">${shared}</span> <span class="price-unit">a seat</span>`));
     assert.ok(home().includes(`<span class="price-amount">${lone}</span>`));
     assert.ok(home().includes(`Keep ${100 - pricing.commissionPct}% of every fare`));
-    assert.ok(read("support.html").includes(`${shared} per rider for a shared ride, ${lone} to ride alone`));
+    assert.ok(read("support.html").includes(`from ${shared} a seat for a shared ride (it depends on how far you go), ${lone} to ride alone`));
     // Any amount on the pages is one of today's: an old fare can't linger in the copy.
     for (const page of ["index.html", "support.html"]) {
       for (const [amount] of read(page).matchAll(/GH₵\d+(?:\.\d{2})?/g)) {
@@ -306,14 +307,14 @@ describe("the home page matches the code", () => {
     assert.equal(formatCedis(1050), "GH₵10.50");
   });
 
-  it("refuses to build if shared fares stop being one fare per rider", () => {
+  it("refuses to build without the distance bands", () => {
     const root = mkdtempSync(join(tmpdir(), "campusride-pricing-"));
     try {
       const dir = join(root, "packages/shared/src/pricing");
       mkdirSync(dir, { recursive: true });
-      const real = repoFile("packages/shared/src/pricing/pricing.ts");
-      writeFileSync(join(dir, "pricing.ts"), real.replace(/SHARED_FARES: \{[^}]*\}/, "SHARED_FARES: { 1: 700, 2: 600, 3: 600, 4: 500 }"));
-      assert.throws(() => readPricing(root), /no longer the same for every rider count/);
+      writeFileSync(join(dir, "pricing.ts"), repoFile("packages/shared/src/pricing/pricing.ts"));
+      writeFileSync(join(dir, "distanceBands.ts"), repoFile("packages/shared/src/pricing/distanceBands.ts").replace(/bandPesewas: \[[^\]]*\]/, "bandPesewas: []"));
+      assert.throws(() => readPricing(root), /bandPesewas/);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

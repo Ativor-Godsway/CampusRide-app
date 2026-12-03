@@ -19,6 +19,7 @@ import { driverBalance, reconciles, walkBalance } from "../services/admin/cash";
 import { commissionBlock } from "../services/commission/enforcement";
 import { clearCommissionTermsCache, commissionFor, commissionTermsProblem, isWaivedAt } from "../services/commission/settings";
 import { finalizeRideCompletion } from "../services/ride/completion";
+import { recordTopUp } from "../services/admin/payouts";
 import type { PaystackClient } from "../services/commission/paystack";
 
 /** A Paystack that is "configured" but must never be reached while waived. */
@@ -230,11 +231,15 @@ describe("payouts (top-ups)", () => {
     const today = day(0);
     const driverRow = await prisma.driver.findUniqueOrThrow({ where: { userId: d.id } });
 
-    const a = await post("/admin/payouts", { driverId: driverRow.id, amountPesewas: 5000, paidOn: today, method: "MOMO", note: "Guarantee" }, admin);
-    expect(a.statusCode).toBe(201);
-    const b = await post("/admin/payouts", { driverId: d.id, amountPesewas: 2000, paidOn: today, method: "CASH" }, admin);
-    expect(b.statusCode).toBe(201);
-    expect((await post("/admin/payouts", { driverId: d.id, amountPesewas: 2000, paidOn: day(3), method: "CASH" }, admin)).statusCode).toBe(400);
+    // Recording new top-ups is off (2026-12-03: the launch bonus replaced them); rows already recorded still count.
+    const off = await post("/admin/payouts", { driverId: driverRow.id, amountPesewas: 5000, paidOn: today, method: "MOMO", note: "Guarantee" }, admin);
+    expect(off.statusCode).toBe(410);
+    expect(off.json().code).toBe("TOP_UPS_OFF");
+    const rowA = await recordTopUp(prisma, { driverUserId: d.id, amountPesewas: 5000, paidOnDay: today, method: "MOMO", note: "Guarantee" }, admin.id);
+    await recordTopUp(prisma, { driverUserId: d.id, amountPesewas: 2000, paidOnDay: today, method: "CASH", note: null }, admin.id);
+    await expect(recordTopUp(prisma, { driverUserId: d.id, amountPesewas: 2000, paidOnDay: day(3), method: "CASH", note: null }, admin.id)).rejects.toThrow(/future/);
+    clearAdminCache();
+    const a = { json: () => ({ topUp: { id: rowA.id } }) };
 
     const from = new Date(`${today}T00:00:00.000Z`).toISOString();
     const to = new Date(Date.parse(`${today}T00:00:00.000Z`) + 86_400_000).toISOString();
@@ -368,7 +373,7 @@ describe("driver earnings for any range", () => {
     await completeTrip(d, 1500);
     await setTerms({ rateBps: 2000, waived: false });
     await completeTrip(d, 1000);
-    await post("/admin/payouts", { driverId: d.id, amountPesewas: 3000, paidOn: day(0), method: "CASH" }, admin);
+    await recordTopUp(prisma, { driverUserId: d.id, amountPesewas: 3000, paidOnDay: day(0), method: "CASH", note: null }, admin.id);
     clearAdminCache();
     const range = (from: string, to: string) => `from=${encodeURIComponent(`${from}T00:00:00.000Z`)}&to=${encodeURIComponent(`${to}T00:00:00.000Z`)}`;
 

@@ -68,6 +68,8 @@ export * from "./launch/launchMode";
 export * from "./service/serviceHours";
 export * from "./geo/zoneNeighbours";
 export * from "./pricing/farTrips";
+export * from "./pricing/distanceBands";
+export * from "./driver/launchBonus";
 export * from "./driver/liveness";
 export * from "./rides/refusedBookings";
 export * from "./driver/requestBoard";

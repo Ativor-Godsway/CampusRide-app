@@ -48,8 +48,14 @@ export function Reconciliation({ r }: { r: CommissionReconciliation }) {
         <StatTile label="Paid" value={cedis(r.paidPesewas)} note="In person and Paystack" />
         <span className="op" aria-hidden="true">+</span>
         <StatTile label="Waived" value={cedis(r.waivedPesewas)} note={`${cedis(r.commissionWaivedPesewas)} trips · ${cedis(r.balanceWaivedPesewas)} balances`} />
+        {r.bonusPesewas ? (
+          <>
+            <span className="op" aria-hidden="true">+</span>
+            <StatTile label="Launch bonus" value={cedis(r.bonusPesewas)} note={r.paidOutPesewas ? `− ${cedis(r.paidOutPesewas)} paid out to drivers` : "Credited against commission"} />
+          </>
+        ) : null}
         <span className="op" aria-hidden="true">+</span>
-        <StatTile label="Still owed" value={cedis(r.stillOwedPesewas)} note={r.paidAheadPesewas ? `− ${cedis(r.paidAheadPesewas)} paid ahead` : "By drivers"} />
+        <StatTile label="Still owed" value={cedis(r.stillOwedPesewas)} note={r.paidAheadPesewas ? `− ${cedis(r.paidAheadPesewas)} CampusRide owes drivers` : "By drivers"} />
       </div>
       <p className="muted small">
         Waived = commission on trips completed while commission was waived, plus balances an admin forgave. A balance waiver only counts up to what the driver

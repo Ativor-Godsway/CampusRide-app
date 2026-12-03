@@ -196,6 +196,8 @@ model User {
   adminPasskeys          AdminPasskey[]
   cashPayments           DriverCashPayment[]
   topUps                 DriverTopUp[]           @relation("DriverTopUps")
+  /// The December launch bonus, a row per day (services/bonus).
+  dailyBonuses           DriverDailyBonus[]      @relation("DriverDailyBonuses")
   paystackPayments       DriverPaystackPayment[]
   sosEvents              SosEvent[]
   serviceOpenWaiter      ServiceOpenWaiter?
@@ -574,6 +576,10 @@ model RidePassenger {
   /// Price-locked fare in pesewas, set at join-time and ratcheted downward
   /// only as occupancy increases; frozen permanently once the ride departs
   lockedFare          Int?
+  /// Road distance of this booking's trip in metres, measured on the campus
+  /// road graph when it was booked (2026-12-03): prices it by distance, and
+  /// the launch bonus counts only trips of at least 0.7 km. Null for older rows.
+  tripMeters          Int?
   /// Seats this booking takes (Shared 1-3: the rider and friends) or people
   /// in it (Ride alone 1-4), @rida/shared rides/seats.ts. One fare for all.
   seats               Int             @default(1)
@@ -1109,6 +1115,9 @@ enum DriverCreditKind {
   WAIVER
   /// A correction an admin makes. Reserved: nothing writes it yet.
   ADJUSTMENT
+  /// Money CampusRide paid the driver (2026-12-03): what it owed them because
+  /// their launch bonus was bigger than their commission. Adds to the balance.
+  PAYOUT
 }
 
 /// Everything that takes money off what a driver owes CampusRide for the 15%
@@ -1328,6 +1337,18 @@ model FarePricingSetting {
   farPerSeatPesewas Int      @default(200)
   /// Ride alone (the whole car, 1-4 people).
   lonePesewas       Int      @default(1500)
+  /// Distance pricing (2026-12-03, @rida/shared pricing/distanceBands): a
+  /// Shared seat priced by the road-distance band of its trip. On, it replaces
+  /// the flat seat prices and the far-trip rule above (kept for switching back).
+  /// Off by default; the migration switched the existing row on.
+  distanceEnabled      Boolean  @default(false)
+  /// Ascending cut-offs in metres, one fewer than the bands.
+  bandCutoffsMeters    Int[]    @default([1400, 2000, 2700, 3200])
+  /// A 1-seat price per band, shortest first.
+  bandPesewas          Int[]    @default([800, 900, 1000, 1200, 1300])
+  /// 2 seats = 2 × band − this; 3 seats = 3 × band − seat3.
+  seat2DiscountPesewas Int      @default(100)
+  seat3DiscountPesewas Int      @default(300)
   updatedAt         DateTime @updatedAt
   /// User.id of the admin who last changed it.
   updatedBy         String?
@@ -1656,6 +1677,8 @@ enum FinanceCategory {
   INVESTMENT
   /// Money in: driver commission.
   COMMISSION
+  /// Money out: the December launch bonus paid out to drivers (2026-12-03).
+  DRIVER_BONUS
   /// Transfers, opening balances and corrections take the category of what they are.
   TRANSFER
   OPENING
@@ -1773,4 +1796,48 @@ model FinanceAlertSetting {
   extraPhones String[] @default([])
   updatedAt   DateTime @updatedAt
   updatedBy   String?
+}
+
+/// The December launch bonus for drivers (2026-12-03, services/bonus; rules in
+/// @rida/shared driver/launchBonus.ts). One row: on/off, the tiers (totals,
+/// [{riders, pesewas}]), the Accra days it runs and the counting rules.
+model DriverBonusSetting {
+  id                String    @id @default("launch")
+  enabled           Boolean   @default(false)
+  tiers             Json
+  /// First Accra day that counts: set to the day it is first turned on.
+  startsOn          DateTime? @db.Date
+  /// Last Accra day that counts (inclusive).
+  endsOn            DateTime  @db.Date
+  minTripMeters     Int       @default(700)
+  maxPerRiderPerDay Int       @default(2)
+  updatedAt         DateTime  @updatedAt
+  /// User.id of the admin who last changed it.
+  updatedBy         String?
+}
+
+/// A driver's launch bonus for one Accra day (services/bonus/compute.ts):
+/// recomputed from their completed trips while the day lasts, then frozen
+/// (finalizedAt) so a later tier change never alters money already earned.
+/// Credited against the commission they owe (services/admin/cash.ts).
+model DriverDailyBonus {
+  id            String    @id @default(cuid())
+  driverUserId  String
+  /// The Accra day (midnight UTC).
+  day           DateTime  @db.Date
+  /// Every paid seat dropped off that day.
+  riders        Int
+  /// Of those, the ones the bonus counts (0.7 km and same-rider rules).
+  countedRiders Int
+  amountPesewas Int
+  /// The day's fares (stored seat fares), for the report.
+  faresPesewas  Int
+  finalizedAt   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  driver User @relation("DriverDailyBonuses", fields: [driverUserId], references: [id], onDelete: Restrict)
+
+  @@unique([driverUserId, day])
+  @@index([day])
 }

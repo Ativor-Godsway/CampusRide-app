@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { PrismaClient } from "@prisma/client";
 import { DEFAULT_WAIT_FEE_SETTINGS, WAIT_FEE_BOUNDS, waitFeeSettingsProblem, type WaitFeeSettings } from "@rida/shared";
-import { DEFAULT_SEARCH_WINDOW_SECONDS, SEARCH_WINDOW_BOUNDS_SECONDS, searchWindowProblem, DEFAULT_FARE_PRICES, FAR_ENDS, REFUSED_BOOKING_REASON_LABELS, farePricesProblem, type FarEnd, type FarePrices } from "@rida/shared";
+import { DEFAULT_SEARCH_WINDOW_SECONDS, SEARCH_WINDOW_BOUNDS_SECONDS, searchWindowProblem, DEFAULT_FARE_PRICES, DEFAULT_DISTANCE_PRICING, DISTANCE_PRICING_BOUNDS, FAR_ENDS, REFUSED_BOOKING_REASON_LABELS, distancePricingProblem, farePricesProblem, type DistancePricing, type FarEnd, type FarePrices } from "@rida/shared";
 import { useRequestValidation } from "../http/validation";
 import { adminOnly, requireAdmin, requireAuth } from "../middleware/auth";
 import { boolean, id, integer, noInput, object, oneOf, text } from "../http/schemas";
@@ -9,7 +9,7 @@ import { RULES } from "../rateLimit/rules";
 import { config } from "../config";
 import { cached, clearAdminCache } from "../services/admin/cache";
 import { accraDay, daysIn, periodKey, type Period } from "../services/admin/period";
-import { getFarePricing, saveFarePricing } from "../services/ride/farePricing";
+import { getFarePricing, roadMetersBetween, saveDistancePricing, saveFarePricing } from "../services/ride/farePricing";
 import { refusedBookingCounts } from "../services/ride/refusedBookings";
 import { readSearchWindow, saveMovingFirstSettings, saveNextTripSetting, saveSearchWindow } from "../services/ride/searchWindow";
 import { NEXT_TRIP_ACCEPTED_VIA } from "@rida/shared";
@@ -51,6 +51,24 @@ const SCHEMAS = {
       ["sharedPesewas", "farPlaces"],
     ),
   },
+  saveDistancePricing: {
+    body: object(
+      {
+        enabled: boolean,
+        cutoffsMeters: { type: "array", maxItems: DISTANCE_PRICING_BOUNDS.bands.max, items: integer(DISTANCE_PRICING_BOUNDS.cutoffMeters.min, DISTANCE_PRICING_BOUNDS.cutoffMeters.max) },
+        bandPesewas: {
+          type: "array",
+          minItems: DISTANCE_PRICING_BOUNDS.bands.min,
+          maxItems: DISTANCE_PRICING_BOUNDS.bands.max,
+          items: integer(DISTANCE_PRICING_BOUNDS.bandPesewas.min, DISTANCE_PRICING_BOUNDS.bandPesewas.max),
+        },
+        seat2DiscountPesewas: integer(DISTANCE_PRICING_BOUNDS.discountPesewas.min, DISTANCE_PRICING_BOUNDS.discountPesewas.max),
+        seat3DiscountPesewas: integer(DISTANCE_PRICING_BOUNDS.discountPesewas.min, DISTANCE_PRICING_BOUNDS.discountPesewas.max),
+      },
+      ["enabled", "cutoffsMeters", "bandPesewas", "seat2DiscountPesewas", "seat3DiscountPesewas"],
+    ),
+  },
+  distancePreview: { body: object({ fromPlaceId: id, toPlaceId: id }, ["fromPlaceId", "toPlaceId"]) },
   zoneNeighbours: noInput,
   saveZoneNeighbours: { body: object({ pairs: { type: "array", maxItems: MAX_PAIRS, items: pair } }, ["pairs"]) },
   refused: { querystring: object({ from: text(40), to: text(40) }, ["from", "to"]) },
@@ -99,9 +117,34 @@ export function registerAdminDispatchRoutes(app: FastifyInstance, prisma: Prisma
         updatedBy: admin,
       },
       defaults: { ...DEFAULT_FARE_PRICES, sharedFarPesewas: DEFAULT_FARE_PRICES.sharedPesewas + DEFAULT_FARE_PRICES.farPerSeatPesewas },
+      /** Shared by road distance (2026-12-03): on, it replaces the seat prices and far trips above. */
+      distance: pricing.distance,
+      distanceDefaults: DEFAULT_DISTANCE_PRICING,
       farPlaces: places.map((p) => ({ id: p.id, name: p.name, isActive: p.isActive, zoneName: p.zone.name, end: p.farEnd! })),
     };
   }
+
+  /** Saves the distance prices (bands, cut-offs, seat discounts, on/off). New requests use them at once. */
+  app.put("/admin/distance-pricing", { ...gate, schema: SCHEMAS.saveDistancePricing, config: write }, async (request, reply) => {
+    if (!(await requireAdmin(request, reply))) return;
+    const body = request.body as DistancePricing;
+    const problem = distancePricingProblem(body);
+    if (problem) return reply.code(400).send({ error: problem });
+    await saveDistancePricing(prisma, body, request.user!.userId);
+    return reply.send(await farPricingBody());
+  });
+
+  /** The road distance between two places (the Pricing page's preview: "Diaspora → JQB: 2.4 km, GH₵10"). */
+  app.post("/admin/distance-pricing/preview", { ...gate, schema: SCHEMAS.distancePreview }, async (request, reply) => {
+    if (!(await requireAdmin(request, reply))) return;
+    const { fromPlaceId, toPlaceId } = request.body as { fromPlaceId: string; toPlaceId: string };
+    const [from, to] = await Promise.all([
+      prisma.place.findUnique({ where: { id: fromPlaceId }, select: { name: true, latitude: true, longitude: true } }),
+      prisma.place.findUnique({ where: { id: toPlaceId }, select: { name: true, latitude: true, longitude: true } }),
+    ]);
+    if (!from || !to) return reply.code(404).send({ error: "Place not found" });
+    return reply.send({ from: from.name, to: to.name, meters: roadMetersBetween(from, to) });
+  });
 
   /** The prices (Shared by seats, far per seat, Ride alone) and the places in each far end (NORTH / SOUTH). */
   app.get("/admin/far-pricing", { ...gate, schema: SCHEMAS.farPricing }, async (request, reply) => {

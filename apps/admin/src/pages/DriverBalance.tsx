@@ -22,7 +22,11 @@ export function ledgerLabel(e: Pick<LedgerEntry, "kind" | "method" | "isReversal
         ? "Waived"
         : e.kind === "ADJUSTMENT"
           ? "Adjustment"
-          : `Paid: ${e.method ? METHOD_LABELS[e.method] : "—"}`;
+          : e.kind === "BONUS"
+            ? "Launch bonus"
+            : e.kind === "PAYOUT"
+              ? `Paid out to driver: ${e.method ? METHOD_LABELS[e.method] : "—"}`
+              : `Paid: ${e.method ? METHOD_LABELS[e.method] : "—"}`;
   return e.isReversal ? `Reversal (${base.toLowerCase()})` : base;
 }
 

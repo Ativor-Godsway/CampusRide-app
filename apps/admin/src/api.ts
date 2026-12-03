@@ -11,6 +11,8 @@ import {
   type DayHours,
   type ServiceOverrideMode,
   type ServiceStatus,
+  type BonusTier,
+  type DistancePricing,
 } from "@rida/shared";
 import {
   startAuthentication,
@@ -1158,6 +1160,9 @@ export interface CommissionReconciliation {
   waivedPesewas: number;
   paidPesewas: number;
   adjustedPesewas: number;
+  /** The launch bonus credited, and money CampusRide paid drivers (2026-12-03; absent from an older server). */
+  bonusPesewas?: number;
+  paidOutPesewas?: number;
   stillOwedPesewas: number;
   paidAheadPesewas: number;
 }
@@ -1167,6 +1172,11 @@ export interface CashOwed {
   reconciliation?: CommissionReconciliation;
   outstandingPesewas: number;
   driversOwing: number;
+  /** What CampusRide owes drivers now (launch bonus beyond their commission), and how many (absent from an older server). */
+  owedToDriversPesewas?: number;
+  driversOwed?: number;
+  bonusInPeriodPesewas?: number;
+  paidOutInPeriodPesewas?: number;
   oldestUnpaidAt: string | null;
   earnedInPeriodPesewas: number;
   faresInPeriodPesewas: number;
@@ -1190,7 +1200,8 @@ export const getCash = (token: string, period: string) => get<CashOwed>(token, `
 export type CashMethod = "CASH" | "MOMO" | "OTHER";
 /** How a payment was made; PAYSTACK only for payments drivers made in the app. */
 export type PaymentMethodLabel = CashMethod | "PAYSTACK";
-export type CreditKind = "PAYMENT" | "WAIVER" | "ADJUSTMENT";
+/** PAYOUT: money CampusRide paid a driver it owed (launch bonus beyond commission). */
+export type CreditKind = "PAYMENT" | "WAIVER" | "ADJUSTMENT" | "PAYOUT";
 
 export interface CashPayment {
   id: string;
@@ -1230,7 +1241,7 @@ export const waiveAllBalances = (token: string, reason: string) => post<{ driver
 /** One row of a driver's balance history: + adds to what they owe, − takes it off. */
 export interface LedgerEntry {
   id: string;
-  kind: "COMMISSION" | CreditKind;
+  kind: "COMMISSION" | "BONUS" | CreditKind;
   effectPesewas: number;
   at: string;
   rideId: string | null;
@@ -1397,7 +1408,18 @@ export interface FarPricing {
   };
   defaults: FarePriceSettings;
   farPlaces: Array<{ id: string; name: string; isActive: boolean; zoneName: string; end: "NORTH" | "SOUTH" }>;
+  /** Shared by road distance (2026-12-03). Absent from an older server. */
+  distance?: DistancePricing;
+  distanceDefaults?: DistancePricing;
 }
+
+/** Saves the distance prices (bands, cut-offs, seat discounts, on/off). */
+export const saveDistancePricing = (token: string, input: DistancePricing) =>
+  request<FarPricing>("/admin/distance-pricing", { method: "PUT", body: JSON.stringify(input) }, token);
+
+/** The road distance between two places, for the Pricing page's preview. */
+export const previewDistance = (token: string, fromPlaceId: string, toPlaceId: string) =>
+  post<{ from: string; to: string; meters: number | null }>(token, "/admin/distance-pricing/preview", { fromPlaceId, toPlaceId });
 
 export const getFarPricing = (token: string) => get<FarPricing>(token, "/admin/far-pricing");
 /** Saves the prices and exactly these far-end places together. */
@@ -1707,14 +1729,16 @@ export interface DriverIncome {
   faresPesewas: number;
   commissionDuePesewas: number;
   topUpsPesewas: number;
+  /** The December launch bonus (absent from an older server). */
+  bonusPesewas?: number;
   incomePesewas: number;
 }
 
 export interface Payouts {
   generatedAt: string;
-  totals: { trips: number; faresPesewas: number; commissionDuePesewas: number; topUpsPesewas: number; incomePesewas: number; topUpCount: number };
+  totals: { trips: number; faresPesewas: number; commissionDuePesewas: number; topUpsPesewas: number; bonusPesewas?: number; incomePesewas: number; topUpCount: number };
   perDriver: DriverIncome[];
-  perDay: Array<{ day: string; trips: number; faresPesewas: number; commissionDuePesewas: number; topUpsPesewas: number; incomePesewas: number }>;
+  perDay: Array<{ day: string; trips: number; faresPesewas: number; commissionDuePesewas: number; topUpsPesewas: number; bonusPesewas?: number; incomePesewas: number }>;
   topUps: TopUp[];
 }
 
@@ -1877,6 +1901,8 @@ export interface FinanceSummary {
     extraPesewas: number;
     list: Array<{ entryId: string; seq: number | null; accountId: string; accountName: string; diffPesewas: number; text: string | null }>;
   };
+  /** Drivers' money, totals only (2026-12-03; absent from an older server). */
+  drivers?: { bonusPesewas: number; owedToDriversPesewas: number; driversOwed: number; owedByDriversPesewas: number };
   categories: { in: Array<{ category: string; label: string }>; out: Array<{ category: string; label: string }> };
 }
 
@@ -1989,3 +2015,60 @@ export interface ActivityPage {
 }
 
 export const getActivity = (token: string, query: string) => get<ActivityPage>(token, `/admin/activity${query ? `?${query}` : ""}`);
+
+// ── December launch bonus (2026-12-03) ───────────────────────────────────────
+
+export interface BonusSettings {
+  enabled: boolean;
+  tiers: BonusTier[];
+  startsOn: string | null;
+  endsOn: string;
+  minTripMeters: number;
+  maxPerRiderPerDay: number;
+  updatedAt: string | null;
+  updatedBy?: string | null;
+}
+
+export interface BonusDriverDay {
+  day: string;
+  driver: { userId: string; driverId: string | null; name: string; plate: string | null };
+  riders: number;
+  countedRiders: number;
+  tierRiders: number | null;
+  bonusPesewas: number;
+  faresPesewas: number;
+  commissionPesewas: number;
+  /** commission − bonus that day: below 0, CampusRide owes the driver. */
+  netPesewas: number;
+  final: boolean;
+}
+
+export interface BonusReport {
+  generatedAt: string;
+  settings: BonusSettings;
+  totals: { bonusPesewas: number; faresPesewas: number; commissionPesewas: number; owedToDriversPesewas: number; driversOwed: number };
+  perDay: Array<{ day: string; drivers: number; driversPaid: number; riders: number; bonusPesewas: number; faresPesewas: number; commissionPesewas: number }>;
+  perWeek: Array<{ weekOf: string; days: number; bonusPesewas: number; faresPesewas: number; commissionPesewas: number }>;
+  perDriverDay: BonusDriverDay[];
+  drivers: Array<BonusDriverDay["driver"] & { balancePesewas: number; bonusAllTimePesewas: number; paidOutPesewas: number }>;
+}
+
+/** Totals only (investors). */
+export interface BonusTotals {
+  generatedAt: string;
+  settings: Pick<BonusSettings, "enabled" | "startsOn" | "endsOn" | "tiers">;
+  bonusPesewas: number;
+  owedToDriversPesewas: number;
+  driversOwed: number;
+  perDay: Array<{ day: string; drivers: number; driversPaid: number; riders: number; bonusPesewas: number }>;
+  perWeek: Array<{ weekOf: string; days: number; bonusPesewas: number }>;
+}
+
+export const getBonusReport = (token: string, period: string) => get<BonusReport>(token, `/admin/bonus?${period}`);
+export const getBonusTotals = (token: string, period: string) => get<BonusTotals>(token, `/investor/bonus?${period}`);
+export const saveBonusSettings = (token: string, input: Omit<BonusSettings, "updatedAt" | "updatedBy" | "startsOn"> & { startsOn?: string | null }) =>
+  request<BonusSettings>("/admin/bonus/settings", { method: "PUT", body: JSON.stringify(input) }, token);
+
+/** Records money CampusRide paid a driver it owes. */
+export const recordPayout = (token: string, input: { driverId: string; amountPesewas: number; method: CashMethod; note: string | null; paidAt?: string }) =>
+  post<{ payout: { id: string; amountPesewas: number; paidAt: string } }>(token, "/admin/cash/payouts", input);

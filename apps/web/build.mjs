@@ -28,7 +28,7 @@ export const pages = [
     slug: "",
     title: "CampusRide: rides around the University of Ghana, Legon",
     description:
-      "Shared rides for {{sharedFare}} a rider and private rides for {{loneFare}} around the University of Ghana, Legon. The fare is fixed, shown before you book and paid to your driver in cash.",
+      "Shared rides from {{sharedFare}} a seat and private rides for {{loneFare}} around the University of Ghana, Legon. The fare is fixed, shown before you book and paid to your driver in cash.",
   },
   {
     slug: "privacy",
@@ -123,17 +123,16 @@ export function readPricing(root = repoRoot) {
     if (!match) throw new Error(`PRICING.${key} not found in @rida/shared`);
     return Number(match[1]);
   };
-  const shared = source.match(/SHARED_FARES: \{([^}]*)\}/);
-  if (!shared) throw new Error("PRICING.SHARED_FARES not found in @rida/shared");
-  const fares = [...shared[1].matchAll(/\d+: (\d+)/g)].map((m) => Number(m[1]));
-  if (!fares.length || fares.some((f) => f !== fares[0])) {
-    throw new Error(
-      `The shared fare is no longer the same for every rider count (${fares.join(", ")}): ` +
-        "the website's prices section says one fare per rider and needs rewording.",
-    );
-  }
+  // Shared is priced by road distance (2026-12-03): the site says "from" the
+  // cheapest band of DEFAULT_DISTANCE_PRICING (@rida/shared pricing/distanceBands.ts).
+  const bands = readSource(root, "packages/shared/src/pricing/distanceBands.ts");
+  const block = bands.match(/DEFAULT_DISTANCE_PRICING: DistancePricing = \{[\s\S]*?bandPesewas: \[([^\]]*)\]/);
+  if (!block) throw new Error("DEFAULT_DISTANCE_PRICING.bandPesewas not found in @rida/shared");
+  const prices = block[1].split(",").map((v) => Number(v.trim())).filter((v) => Number.isInteger(v) && v > 0);
+  if (!prices.length) throw new Error("DEFAULT_DISTANCE_PRICING.bandPesewas is empty");
   return {
-    sharedFare: fares[0],
+    /** The cheapest Shared seat: the site says "from" it. */
+    sharedFare: Math.min(...prices),
     loneFare: number("LONE_FARE"),
     maxSharedRiders: number("MAX_SHARED_OCCUPANCY"),
     commissionPct: number("COMMISSION_PCT"),

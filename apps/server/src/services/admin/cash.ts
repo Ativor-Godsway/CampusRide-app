@@ -8,9 +8,12 @@ import { clearAdminCache } from "./cache";
  * riders actually paid — never worked out again from today's prices).
  * What takes it off is a DriverCashPayment row: a payment (an admin records
  * cash handed over, or Paystack confirms one made in the driver app), a
- * waiver or an adjustment.
+ * waiver or an adjustment — and, from 2026-12-03, the driver's launch bonus
+ * (DriverDailyBonus, credited against what they owe). A bonus bigger than
+ * the commission leaves the balance below 0: CampusRide owes the driver, and
+ * a PAYOUT row (money CampusRide paid them) brings it back up.
  *
- *   balance = Σ CommissionLedger.amountPesewas − Σ DriverCashPayment.amountPesewas
+ *   balance = commission − payments − waivers − adjustments − bonus + payouts
  *
  * A cancelled ride has no ledger row, so it owes nothing. Rows are never
  * edited or deleted: a reversal is a new row with the negative amount.
@@ -34,7 +37,11 @@ export interface DriverBalance {
   waivedPesewas: number;
   /** All-time adjustments. */
   adjustedPesewas: number;
-  /** charged − paid − waived − adjusted. Positive: still owed; negative: paid ahead. */
+  /** All-time launch bonus credited (DriverDailyBonus). */
+  bonusPesewas: number;
+  /** All-time money CampusRide paid the driver (PAYOUT rows), reversals taken off. */
+  paidOutPesewas: number;
+  /** charged − paid − waived − adjusted − bonus + paid out. Positive: still owed; negative: CampusRide owes the driver. */
   balancePesewas: number;
   /** When the oldest commission not yet covered was recorded; null when nothing is owed. */
   oldestUnpaidAt: Date | null;
@@ -43,13 +50,19 @@ export interface DriverBalance {
 /**
  * The reconciliation every money page uses, per driver and in total:
  *
- *   earned = paid + waived (trips + balances) + adjusted + still owed − paid ahead
+ *   earned + paid out = paid + waived (trips + balances) + adjusted + bonus + still owed − owed to the driver
  */
-export function reconciles(b: Pick<DriverBalance, "earnedPesewas" | "commissionWaivedPesewas" | "paidPesewas" | "waivedPesewas" | "adjustedPesewas" | "balancePesewas">): boolean {
-  return b.earnedPesewas === b.paidPesewas + b.commissionWaivedPesewas + b.waivedPesewas + b.adjustedPesewas + b.balancePesewas;
+export function reconciles(
+  b: Pick<DriverBalance, "earnedPesewas" | "commissionWaivedPesewas" | "paidPesewas" | "waivedPesewas" | "adjustedPesewas" | "balancePesewas"> &
+    Partial<Pick<DriverBalance, "bonusPesewas" | "paidOutPesewas">>,
+): boolean {
+  return (
+    b.earnedPesewas + (b.paidOutPesewas ?? 0) ===
+    b.paidPesewas + b.commissionWaivedPesewas + b.waivedPesewas + b.adjustedPesewas + (b.bonusPesewas ?? 0) + b.balancePesewas
+  );
 }
 
-type Ledgerish = Pick<PrismaClient, "commissionLedger" | "driverCashPayment">;
+type Ledgerish = Pick<PrismaClient, "commissionLedger" | "driverCashPayment" | "driverDailyBonus">;
 
 interface Charge {
   at: Date;
@@ -58,15 +71,17 @@ interface Charge {
 interface Credit {
   id: string;
   at: Date;
-  kind: "PAYMENT" | "WAIVER" | "ADJUSTMENT";
+  /** BONUS: a day's launch bonus (DriverDailyBonus), credited like a payment. PAYOUT: money CampusRide paid the driver. */
+  kind: "PAYMENT" | "WAIVER" | "ADJUSTMENT" | "BONUS" | "PAYOUT";
   amount: number;
   reversesId: string | null;
   createdAt: Date;
 }
 
 /**
- * One driver's balance from their charges and credits, in time order. Payments
- * and adjustments always count (a payment beyond what is owed is "paid ahead");
+ * One driver's balance from their charges and credits, in time order. Payments,
+ * adjustments and the launch bonus always count (beyond what is owed, it is
+ * "paid ahead": CampusRide owes the driver); a payout to the driver adds back;
  * a waiver forgives at most what is owed at that moment, and reversing a
  * waiver brings back exactly what it forgave. Charges are paid off oldest first.
  */
@@ -82,6 +97,8 @@ export function walkBalance(driverUserId: string, charges: Charge[], credits: Cr
   let paid = 0;
   let waived = 0;
   let adjusted = 0;
+  let bonus = 0;
+  let paidOut = 0;
   // What each waiver forgave, slice by slice (the charges' dates), so reversing it puts back exactly those.
   const applied = new Map<string, Array<{ at: Date; left: number }>>();
   const consume = (amount: number): Array<{ at: Date; left: number }> => {
@@ -123,12 +140,20 @@ export function walkBalance(driverUserId: string, charges: Charge[], credits: Cr
       }
       continue;
     }
+    if (c.kind === "PAYOUT") {
+      // Money to the driver: the opposite of a payment.
+      paidOut += c.amount;
+      if (c.amount >= 0) addOwed(c.at, c.amount);
+      else prepaid += -c.amount - sum(consume(-c.amount));
+      continue;
+    }
     if (c.kind === "PAYMENT") paid += c.amount;
+    else if (c.kind === "BONUS") bonus += c.amount;
     else adjusted += c.amount;
     if (c.amount >= 0) prepaid += c.amount - sum(consume(c.amount));
     else addOwed(c.at, -c.amount);
   }
-  const balance = owed - paid - waived - adjusted;
+  const balance = owed - paid - waived - adjusted - bonus + paidOut;
   return {
     driverUserId,
     earnedPesewas: owed + commissionWaivedPesewas,
@@ -137,6 +162,8 @@ export function walkBalance(driverUserId: string, charges: Charge[], credits: Cr
     paidPesewas: paid,
     waivedPesewas: waived,
     adjustedPesewas: adjusted,
+    bonusPesewas: bonus,
+    paidOutPesewas: paidOut,
     balancePesewas: balance,
     oldestUnpaidAt: balance > 0 ? (queue[0]?.at ?? null) : null,
   };
@@ -145,7 +172,7 @@ export function walkBalance(driverUserId: string, charges: Charge[], credits: Cr
 /** Every driver's all-time balance (three queries), optionally only these drivers. */
 export async function driverBalances(prisma: Ledgerish, driverUserIds?: readonly string[]): Promise<Map<string, DriverBalance>> {
   const only = driverUserIds ? { driverUserId: { in: [...driverUserIds] } } : {};
-  const [charges, waivedTrips, credits] = await Promise.all([
+  const [charges, waivedTrips, credits, bonuses] = await Promise.all([
     // Commission on trips completed while commission was waived is never owed.
     prisma.commissionLedger.findMany({ where: { ...only, waived: false }, select: { driverUserId: true, amountPesewas: true, createdAt: true } }),
     prisma.commissionLedger.groupBy({ by: ["driverUserId"], where: { ...only, waived: true }, _sum: { amountPesewas: true } }),
@@ -153,8 +180,18 @@ export async function driverBalances(prisma: Ledgerish, driverUserIds?: readonly
       where: only,
       select: { id: true, driverUserId: true, kind: true, amountPesewas: true, paidAt: true, reversesId: true, createdAt: true },
     }),
+    // The launch bonus, a credit per driver per day (services/bonus).
+    prisma.driverDailyBonus.findMany({
+      where: { ...only, amountPesewas: { gt: 0 } },
+      select: { id: true, driverUserId: true, amountPesewas: true, day: true, createdAt: true },
+    }),
   ]);
-  const ids = new Set<string>([...charges.map((c) => c.driverUserId), ...waivedTrips.map((w) => w.driverUserId), ...credits.map((c) => c.driverUserId)]);
+  const ids = new Set<string>([
+    ...charges.map((c) => c.driverUserId),
+    ...waivedTrips.map((w) => w.driverUserId),
+    ...credits.map((c) => c.driverUserId),
+    ...bonuses.map((b) => b.driverUserId),
+  ]);
   const chargesBy = new Map<string, Charge[]>();
   for (const c of charges) chargesBy.set(c.driverUserId, [...(chargesBy.get(c.driverUserId) ?? []), { at: c.createdAt, amount: c.amountPesewas }]);
   const creditsBy = new Map<string, Credit[]>();
@@ -162,6 +199,14 @@ export async function driverBalances(prisma: Ledgerish, driverUserIds?: readonly
     creditsBy.set(c.driverUserId, [
       ...(creditsBy.get(c.driverUserId) ?? []),
       { id: c.id, at: c.paidAt, kind: c.kind, amount: c.amountPesewas, reversesId: c.reversesId, createdAt: c.createdAt },
+    ]);
+  }
+  for (const b of bonuses) {
+    // Credited at the end of its day (the day it was earned).
+    const at = new Date(b.day.getTime() + 86_400_000 - 1);
+    creditsBy.set(b.driverUserId, [
+      ...(creditsBy.get(b.driverUserId) ?? []),
+      { id: b.id, at, kind: "BONUS", amount: b.amountPesewas, reversesId: null, createdAt: b.createdAt },
     ]);
   }
   const waivedBy = new Map(waivedTrips.map((w) => [w.driverUserId, w._sum.amountPesewas ?? 0]));
@@ -182,15 +227,28 @@ export async function oldestUnpaid(prisma: Ledgerish): Promise<Map<string, Date>
   return out;
 }
 
-/** All drivers together: earned = paid + waived + adjusted + still owed − paid ahead. */
+/** All drivers together: earned + paid out = paid + waived + adjusted + bonus + still owed − owed to drivers. */
 export function totalReconciliation(balances: Iterable<DriverBalance>) {
-  const t = { earnedPesewas: 0, commissionWaivedPesewas: 0, balanceWaivedPesewas: 0, paidPesewas: 0, adjustedPesewas: 0, stillOwedPesewas: 0, paidAheadPesewas: 0, chargedPesewas: 0 };
+  const t = {
+    earnedPesewas: 0,
+    commissionWaivedPesewas: 0,
+    balanceWaivedPesewas: 0,
+    paidPesewas: 0,
+    adjustedPesewas: 0,
+    bonusPesewas: 0,
+    paidOutPesewas: 0,
+    stillOwedPesewas: 0,
+    paidAheadPesewas: 0,
+    chargedPesewas: 0,
+  };
   for (const b of balances) {
     t.earnedPesewas += b.earnedPesewas;
     t.commissionWaivedPesewas += b.commissionWaivedPesewas;
     t.balanceWaivedPesewas += b.waivedPesewas;
     t.paidPesewas += b.paidPesewas;
     t.adjustedPesewas += b.adjustedPesewas;
+    t.bonusPesewas += b.bonusPesewas;
+    t.paidOutPesewas += b.paidOutPesewas;
     t.chargedPesewas += b.owedPesewas;
     if (b.balancePesewas > 0) t.stillOwedPesewas += b.balancePesewas;
     else t.paidAheadPesewas += -b.balancePesewas;
@@ -261,6 +319,50 @@ export async function recordCashPayment(
   });
   clearAdminCache();
   return payment;
+}
+
+/**
+ * Records money CampusRide paid a driver (2026-12-03): what it owed them
+ * because their launch bonus was bigger than their commission. Never more
+ * than CampusRide owes them now. A PAYOUT row and its audit row, together.
+ */
+export async function recordPayout(
+  prisma: PrismaClient,
+  input: { driverUserId: string; amountPesewas: number; method: CashPaymentMethod; note: string | null; paidAt: Date; adminId: string },
+) {
+  if (!Number.isInteger(input.amountPesewas) || input.amountPesewas <= 0 || input.amountPesewas > MAX_PAYMENT_PESEWAS) {
+    throw new CashPaymentError("The amount must be more than GH₵0 and at most GH₵100,000.", 400);
+  }
+  if (input.paidAt.getTime() > Date.now() + 5 * 60_000) throw new CashPaymentError("The payout date can't be in the future.", 400);
+  const driver = await prisma.driver.findUnique({ where: { userId: input.driverUserId }, select: { userId: true } });
+  if (!driver) throw new CashPaymentError("Driver not found", 404);
+  const { balancePesewas } = await driverBalance(prisma, input.driverUserId);
+  if (balancePesewas >= 0) throw new CashPaymentError("CampusRide owes this driver nothing.", 409);
+  if (input.amountPesewas > -balancePesewas) throw new CashPaymentError("That's more than CampusRide owes this driver.", 400);
+  const payout = await prisma.$transaction(async (tx) => {
+    const created = await tx.driverCashPayment.create({
+      data: {
+        driverUserId: input.driverUserId,
+        kind: "PAYOUT",
+        amountPesewas: input.amountPesewas,
+        method: input.method,
+        note: input.note,
+        paidAt: input.paidAt,
+        recordedBy: input.adminId,
+      },
+    });
+    await tx.adminAuditLog.create({
+      data: {
+        actor: input.adminId,
+        action: "cash.payout.record",
+        target: created.id,
+        reason: `driver ${input.driverUserId}: ${input.amountPesewas} pesewas ${input.method}${input.note ? ` (${input.note})` : ""}`.slice(0, 1000),
+      },
+    });
+    return created;
+  });
+  clearAdminCache();
+  return payout;
 }
 
 /** Cancels a payment or waiver with a negative row of the same kind and amount, and a reason. A row can be reversed once; a reversal can't be. */

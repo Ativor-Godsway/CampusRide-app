@@ -1,12 +1,17 @@
 import type { Place, PrismaClient } from "@prisma/client";
 import {
+  DEFAULT_DISTANCE_PRICING,
   DEFAULT_FARE_PRICES,
   NEAR_PLACE_METERS,
   PRICING,
+  ROAD_OVER_STRAIGHT_LINE,
   bookingPriceFor,
+  distanceSharedBySeats,
+  haversineDistanceMeters,
   isFarTrip,
   nearestPlace,
   sharedFare,
+  type DistancePricing,
   type FarEnd,
   type FarePrices,
   type FareQuote,
@@ -14,6 +19,7 @@ import {
   type RideType,
 } from "@rida/shared";
 import { clearPlaceCache, getActivePlaces } from "../places/placeCache";
+import { estimateRoute } from "../routing/campusRoutes";
 
 /**
  * Prices (rules in @rida/shared pricing/farTrips): Shared is priced by the
@@ -40,6 +46,12 @@ const CACHE_MS = 30_000;
 let cached: { at: number; value: FarePricing } | null = null;
 
 export interface FarePricing extends FarePrices {
+  /**
+   * Shared by road distance (2026-12-03): on, it replaces the flat seat prices
+   * and the far-trip rule (still kept, for switching back). With no saved
+   * row (a new database) it is off.
+   */
+  distance: DistancePricing;
   /** When an admin last saved them, and who; null while the defaults apply. */
   updatedAt: Date | null;
   updatedBy: string | null;
@@ -56,10 +68,17 @@ export async function getFarePricing(prisma: PrismaClient): Promise<FarePricing>
         shared3Pesewas: row.shared3Pesewas,
         farPerSeatPesewas: row.farPerSeatPesewas,
         lonePesewas: row.lonePesewas,
+        distance: {
+          enabled: row.distanceEnabled,
+          cutoffsMeters: row.bandCutoffsMeters.length ? row.bandCutoffsMeters : DEFAULT_DISTANCE_PRICING.cutoffsMeters,
+          bandPesewas: row.bandPesewas.length ? row.bandPesewas : DEFAULT_DISTANCE_PRICING.bandPesewas,
+          seat2DiscountPesewas: row.seat2DiscountPesewas,
+          seat3DiscountPesewas: row.seat3DiscountPesewas,
+        },
         updatedAt: row.updatedAt,
         updatedBy: row.updatedBy,
       }
-    : { ...DEFAULT_FARE_PRICES, updatedAt: null, updatedBy: null };
+    : { ...DEFAULT_FARE_PRICES, distance: { ...DEFAULT_DISTANCE_PRICING, enabled: false }, updatedAt: null, updatedBy: null };
   cached = { at: Date.now(), value };
   return value;
 }
@@ -90,22 +109,50 @@ export function farEndOf(end: PricedEnd | null, places: readonly Place[]): FarEn
 }
 
 /**
+ * A trip's road distance in metres, pin to pin, on the campus road graph
+ * (services/routing/campusRoutes.ts, the router the apps' route lines and the
+ * 2 Dec 2026 launch analysis use). No route between the pins: the straight
+ * line × ROAD_OVER_STRAIGHT_LINE. Null when an end has no pin (a zone-only
+ * booking from an old app or USSD).
+ */
+export function roadMetersBetween(pickup: LatLng | null, dropoff: LatLng | null): number | null {
+  if (!pickup || !dropoff) return null;
+  const route = estimateRoute([
+    { latitude: pickup.latitude, longitude: pickup.longitude },
+    { latitude: dropoff.latitude, longitude: dropoff.longitude },
+  ]);
+  if (route) return Math.round(route.distanceMeters);
+  return Math.round(haversineDistanceMeters(pickup, dropoff) * ROAD_OVER_STRAIGHT_LINE);
+}
+
+export type TripQuote = FareQuote & { sharedBySeats: [number, number, number]; distanceMeters: number | null; pricing: "DISTANCE" | "FLAT" };
+
+/**
  * The price of each ride type for this trip now (null end: a zone-only
  * booking): Shared for a 1-seat booking (what older apps show) and for 1, 2
  * and 3 seats; Ride alone for the whole car.
+ *
+ * Distance pricing on: Shared by the road-distance band (a zone-only booking,
+ * with no distance, pays the shortest band); no far-trip surcharge. Off: the
+ * flat seat prices plus the far surcharge between the north and south ends.
+ * Ride alone is the same either way.
  */
-export async function quoteFares(
-  prisma: PrismaClient,
-  pickup: PricedEnd | null,
-  dropoff: PricedEnd | null,
-): Promise<FareQuote & { sharedBySeats: [number, number, number] }> {
+export async function quoteFares(prisma: PrismaClient, pickup: PricedEnd | null, dropoff: PricedEnd | null): Promise<TripQuote> {
   const [prices, places] = await Promise.all([getFarePricing(prisma), getActivePlaces(prisma)]);
+  const distanceMeters = roadMetersBetween(pickup, dropoff);
+  const lone = prices.lonePesewas;
+  if (prices.distance.enabled) {
+    const bySeats = distanceSharedBySeats(distanceMeters ?? 0, prices.distance);
+    return { fares: { SHARED: bySeats[0], LONE: lone }, sharedBySeats: bySeats, farTrip: false, pricing: "DISTANCE", distanceMeters };
+  }
   const ends = { pickupFarEnd: farEndOf(pickup, places), dropoffFarEnd: farEndOf(dropoff, places) };
   const far = isFarTrip(ends);
   return {
     fares: { SHARED: bookingPriceFor("SHARED", 1, ends, prices), LONE: bookingPriceFor("LONE", 1, ends, prices) },
     sharedBySeats: [sharedFare(1, far, prices), sharedFare(2, far, prices), sharedFare(3, far, prices)],
     farTrip: far,
+    pricing: "FLAT",
+    distanceMeters,
   };
 }
 
@@ -148,12 +195,25 @@ export async function fareForNewBooking(
   dropoff: PricedEnd | null,
   shownFare?: number | null,
 ): Promise<number> {
-  const fare = quotedBookingFare(await quoteFares(prisma, pickup, dropoff), type, seats);
+  return (await bookingFare(prisma, type, seats, pickup, dropoff, shownFare)).fare;
+}
+
+/** fareForNewBooking, with the trip's road distance (stored on the booking as RidePassenger.tripMeters). */
+export async function bookingFare(
+  prisma: PrismaClient,
+  type: RideType,
+  seats: number,
+  pickup: PricedEnd | null,
+  dropoff: PricedEnd | null,
+  shownFare?: number | null,
+): Promise<{ fare: number; tripMeters: number | null }> {
+  const quote = await quoteFares(prisma, pickup, dropoff);
+  const fare = quotedBookingFare(quote, type, seats);
   if (shownFare !== undefined && shownFare !== null) {
     if (shownFare !== fare) throw new FareChangedError(fare);
-    return fare;
+    return { fare, tripMeters: quote.distanceMeters };
   }
-  return Math.min(fare, type === "SHARED" ? LEGACY_SHOWN_SHARED_FARE * seats : LEGACY_SHOWN_LONE_FARE);
+  return { fare: Math.min(fare, type === "SHARED" ? LEGACY_SHOWN_SHARED_FARE * seats : LEGACY_SHOWN_LONE_FARE), tripMeters: quote.distanceMeters };
 }
 
 /** A 1-seat booking (older callers). */
@@ -226,4 +286,46 @@ export async function saveFarePricing(
   ]);
   clearFarePricingCache();
   clearPlaceCache(prisma);
+}
+
+/** Saves the distance prices (admin site, Pricing), with one audit row saying what changed. */
+export async function saveDistancePricing(prisma: PrismaClient, input: DistancePricing, adminId: string): Promise<void> {
+  const before = (await getFarePricing(prisma)).distance;
+  const list = (xs: readonly number[]) => xs.join("/");
+  const changes = [
+    before.enabled !== input.enabled ? `distance pricing ${input.enabled ? "on" : "off"}` : null,
+    list(before.cutoffsMeters) !== list(input.cutoffsMeters) ? `cut-offs m ${list(before.cutoffsMeters)} → ${list(input.cutoffsMeters)}` : null,
+    list(before.bandPesewas) !== list(input.bandPesewas) ? `bands ${list(before.bandPesewas)} → ${list(input.bandPesewas)}` : null,
+    before.seat2DiscountPesewas !== input.seat2DiscountPesewas ? `2-seat discount ${before.seat2DiscountPesewas} → ${input.seat2DiscountPesewas}` : null,
+    before.seat3DiscountPesewas !== input.seat3DiscountPesewas ? `3-seat discount ${before.seat3DiscountPesewas} → ${input.seat3DiscountPesewas}` : null,
+  ].filter(Boolean);
+  const data = {
+    distanceEnabled: input.enabled,
+    bandCutoffsMeters: input.cutoffsMeters,
+    bandPesewas: input.bandPesewas,
+    seat2DiscountPesewas: input.seat2DiscountPesewas,
+    seat3DiscountPesewas: input.seat3DiscountPesewas,
+    updatedBy: adminId,
+  };
+  const now = await getFarePricing(prisma);
+  await prisma.$transaction([
+    prisma.farePricingSetting.upsert({
+      where: { id: SETTING_ID },
+      create: {
+        id: SETTING_ID,
+        sharedPesewas: now.sharedPesewas,
+        shared2Pesewas: now.shared2Pesewas,
+        shared3Pesewas: now.shared3Pesewas,
+        farPerSeatPesewas: now.farPerSeatPesewas,
+        lonePesewas: now.lonePesewas,
+        sharedFarPesewas: now.sharedPesewas + now.farPerSeatPesewas,
+        ...data,
+      },
+      update: data,
+    }),
+    prisma.adminAuditLog.create({
+      data: { actor: adminId, action: "fares.distance.update", target: SETTING_ID, reason: (changes.length ? changes.join("; ") : "no change").slice(0, 1000) },
+    }),
+  ]);
+  clearFarePricingCache();
 }

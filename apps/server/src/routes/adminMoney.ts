@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
-import type { PrismaClient, TopUpMethod } from "@prisma/client";
+import type { PrismaClient } from "@prisma/client";
 import { useRequestValidation } from "../http/validation";
 import { adminOnly, requireAdmin, requireAuth } from "../middleware/auth";
 import { boolean, empty, id, idParams, integer, object, oneOf, text } from "../http/schemas";
@@ -8,7 +8,7 @@ import { cached, clearAdminCache } from "../services/admin/cache";
 import { CashPaymentError } from "../services/admin/cash";
 import { LAUNCH_DAY, loadKpis } from "../services/admin/kpis";
 import { periodKey } from "../services/admin/period";
-import { MAX_TOP_UP_PESEWAS, payoutsReport, recordTopUp, removeTopUp } from "../services/admin/payouts";
+import { MAX_TOP_UP_PESEWAS, payoutsReport, removeTopUp } from "../services/admin/payouts";
 import {
   COMMISSION_RATE_BOUNDS_BPS,
   commissionTermsProblem,
@@ -67,7 +67,7 @@ const SCHEMAS = {
 export const SETTINGS_SECTIONS: Record<string, readonly string[]> = {
   serviceHours: ["service_hours.update", "service_hours.override"],
   dispatch: ["dispatch.search_window", "dispatch.moving_first"],
-  pricing: ["fares.update", "ride.wait_fee", "zones.neighbours"],
+  pricing: ["fares.update", "fares.distance.update", "ride.wait_fee", "zones.neighbours"],
   scheduled: ["schedule.settings"],
   commission: ["commission.settings", "commission.terms"],
   notifications: ["launch.update", "notification.send", "notification.launch", "notification.opening"],
@@ -152,22 +152,18 @@ export function registerAdminMoneyRoutes(app: FastifyInstance, prisma: PrismaCli
     return reply.send(await cached(`payouts:${periodKey(p)}`, () => payoutsReport(prisma, p)));
   });
 
-  /** Records a top-up paid to a driver (by Driver.id or User.id). */
+  /**
+   * Recording a new top-up is turned off (2026-12-03): the December launch
+   * bonus replaces the manual launch guarantee (Payouts & commission → Bonus).
+   * Top-ups already recorded still count everywhere, and can still be removed.
+   * The service (recordTopUp) stays for the record.
+   */
   app.post("/admin/payouts", { ...gate, schema: SCHEMAS.recordTopUp, config: write }, async (request, reply) => {
     if (!(await requireAdmin(request, reply))) return;
-    const body = request.body as { driverId: string; amountPesewas: number; paidOn: string; method: TopUpMethod; note?: string | null };
-    const driver = await prisma.driver.findFirst({ where: { OR: [{ id: body.driverId }, { userId: body.driverId }] }, select: { userId: true } });
-    if (!driver) return reply.code(404).send({ error: "Driver not found" });
-    try {
-      const row = await recordTopUp(
-        prisma,
-        { driverUserId: driver.userId, amountPesewas: body.amountPesewas, paidOnDay: body.paidOn, method: body.method, note: body.note ?? null },
-        request.user!.userId,
-      );
-      return reply.code(201).send({ topUp: { id: row.id, amountPesewas: row.amountPesewas } });
-    } catch (err) {
-      return sendError(reply, err);
-    }
+    return reply.code(410).send({
+      error: "Top-ups are turned off: the December launch bonus pays drivers instead (Payouts & commission → Bonus).",
+      code: "TOP_UPS_OFF",
+    });
   });
 
   /** Removes a top-up recorded by mistake. A reason is required; the row is kept, marked removed. */

@@ -16,7 +16,7 @@ import type {
   UndoableStep,
   Zone,
 } from "@rida/shared";
-import { asArray, readList, type SeatWait } from "@rida/shared";
+import { asArray, readList, type DriverBonusToday, type SeatWait } from "@rida/shared";
 import { api } from "../auth/apiClient";
 import { errorStatus } from "../auth/errorMessage";
 
@@ -775,11 +775,33 @@ export interface DriverBalance {
   lastCredit: LastCredit | null;
   /** Every entry, newest first. The Balance screen no longer lists it. */
   history: DriverBalanceEntry[];
+  /** The launch bonus credited so far, and what CampusRide paid out (2026-12-03; absent from an older server). */
+  bonusPesewas?: number;
+  paidOutPesewas?: number;
+  /** What CampusRide owes the driver now (their bonus beyond their commission); 0 when nothing. */
+  owedToDriverPesewas?: number;
 }
 
 export async function getDriverBalance(): Promise<DriverBalance> {
   const res = await api.get<DriverBalance>("/driver/balance");
   return { ...res.data, lastCredit: res.data?.lastCredit ?? null };
+}
+
+/**
+ * Today's December launch bonus (GET /driver/bonus, 2026-12-03): riders
+ * carried, the bonus so far, the tiers and the last day. An older server
+ * (404) has no bonus: `active: false`, and the card stays hidden.
+ */
+export async function getDriverBonus(): Promise<DriverBonusToday> {
+  try {
+    const res = await api.get<DriverBonusToday>("/driver/bonus");
+    return res.data;
+  } catch (err) {
+    if (errorStatus(err) === 404) {
+      return { active: false, day: "", riders: 0, countedRiders: 0, bonusPesewas: 0, faresPesewas: 0, tiers: [], startsOn: null, endsOn: "", minTripMeters: 0, maxPerRiderPerDay: 0 };
+    }
+    throw err;
+  }
 }
 
 /** Starts paying the whole balance: MoMo (the driver approves on their phone) or Paystack's checkout page. */

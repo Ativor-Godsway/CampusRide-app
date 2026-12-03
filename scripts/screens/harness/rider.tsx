@@ -47,7 +47,8 @@ const signedIn: Routes = {
   "POST /routes/legs": (body) =>
     roadRoute((body as { points: { latitude: number; longitude: number }[] }).points),
   // The server's prices for this trip: Shared by seats (2026-11-26), Ride alone.
-  "POST /rides/quote": { fares: { SHARED: 700, LONE: 1500 }, sharedBySeats: [700, 1400, 1800], farTrip: false },
+  // A short trip priced by road distance (2026-12-03): GH₵8 a seat, 2 seats GH₵15, 3 seats GH₵21.
+  "POST /rides/quote": { fares: { SHARED: 800, LONE: 1500 }, sharedBySeats: [800, 1500, 2100], farTrip: false, pricing: "DISTANCE", distanceMeters: 1250 },
 };
 
 // Standing at Akuafo Hall, going to Balme Library.
@@ -354,7 +355,7 @@ const scenes: Scene[] = [
     name: "choose-a-ride-far",
     note: "map: grey box; a North ↔ South trip",
     user: rider,
-    routes: { ...signedIn, "POST /rides/quote": { fares: { SHARED: 900, LONE: 1500 }, sharedBySeats: [900, 1800, 2400], farTrip: true } },
+    routes: { ...signedIn, "POST /rides/quote": { fares: { SHARED: 1300, LONE: 1500 }, sharedBySeats: [1300, 2500, 3600], farTrip: false, pricing: "DISTANCE", distanceMeters: 3400 } },
     chain: [RootLayout, ChooseRide],
     pathname: "/ride/type",
     params: { ...routeParams, from: "plan" },

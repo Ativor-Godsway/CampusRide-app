@@ -97,7 +97,10 @@ const at = (p: Place) => ({ placeId: p.id });
 async function quote(rider: { headers: Record<string, string> }, pickup: object, dropoff: object): Promise<FareQuote> {
   const res = await app.inject({ method: "POST", url: "/rides/quote", headers: rider.headers, payload: { pickup, dropoff } });
   expect(res.statusCode).toBe(200);
-  return res.json() as FareQuote;
+  // Flat pricing here (no saved row): how it was priced and the distance are checked in distanceFares.test.ts.
+  const { pricing, distanceMeters: _distance, ...rest } = res.json() as FareQuote;
+  expect(pricing).toBe("FLAT");
+  return rest as FareQuote;
 }
 
 /** Books as a current app does: sending the price Choose a ride showed (the quote), unless `shown` says otherwise. */

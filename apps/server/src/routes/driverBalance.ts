@@ -7,6 +7,7 @@ import { empty, object, oneOf, text } from "../http/schemas";
 import { RULES } from "../rateLimit/rules";
 import { config } from "../config";
 import { driverBalance } from "../services/admin/cash";
+import { driverBonusToday } from "../services/bonus/compute";
 import { getCommissionSettings, getCommissionTerms } from "../services/commission/settings";
 import { driverLedger } from "../services/commission/ledger";
 import type { PaystackClient } from "../services/commission/paystack";
@@ -101,15 +102,22 @@ export function registerDriverBalanceRoutes(app: FastifyInstance, prisma: Prisma
     ]);
     // Commission waived (admin site): nothing is owed and nothing is shown
     // as owed — every build shows "You're all paid up" for a 0 balance, no
-    // Pay button, no warning, and nobody is blocked.
+    // Pay button, no warning, and nobody is blocked. What CampusRide owes the
+    // driver (launch bonus beyond their commission, 2026-12-03) still shows:
+    // the balance below 0 ("CampusRide owes you").
     const waived = terms.waived;
-    const owed = waived ? 0 : balance.balancePesewas;
+    const owed = waived ? Math.min(0, balance.balancePesewas) : balance.balancePesewas;
     return reply.send({
       balancePesewas: owed,
       commissionPesewas: waived ? 0 : balance.owedPesewas,
       commissionWaived: waived,
       paidPesewas: balance.paidPesewas,
       waivedPesewas: balance.waivedPesewas,
+      /** The launch bonus credited so far (all time), and what CampusRide has paid out to the driver. */
+      bonusPesewas: balance.bonusPesewas,
+      paidOutPesewas: balance.paidOutPesewas,
+      /** What CampusRide owes the driver now (0 unless the balance is below 0). */
+      owedToDriverPesewas: Math.max(0, -owed),
       rules: {
         debtLimitPesewas: settings.debtLimitPesewas,
         warningPercent: settings.warningPercent,
@@ -130,6 +138,12 @@ export function registerDriverBalanceRoutes(app: FastifyInstance, prisma: Prisma
       // Driver builds before 2026-11-09's redesign list it on Balance; newer ones don't.
       history: waived ? [] : history.filter((e) => !e.waived).map(({ note: _note, recordedBy: _by, waived: _w, ...entry }) => entry),
     });
+  });
+
+  /** Today's launch bonus: riders, bonus so far, the tiers and the last day (the Earnings card). */
+  app.get("/driver/bonus", { onRequest: requireAuth, schema: SCHEMAS.balance }, async (request, reply) => {
+    if (!requireDriver(request, reply)) return;
+    return reply.header("cache-control", "no-store").send(await driverBonusToday(prisma, request.user!.userId));
   });
 
   /** Starts paying the whole balance: MoMo (approve on the phone) or Paystack's checkout page. */

@@ -6,6 +6,7 @@ import { staffName, staffOnly } from "../middleware/staff";
 import { boolean, id, idParams, integer, nullableId, object, oneOf, phone as phoneSchema, text } from "../http/schemas";
 import { normalizePhone } from "../lib/phone";
 import { RULES } from "../rateLimit/rules";
+import { driverBalances } from "../services/admin/cash";
 import { parsePeriod } from "../services/admin/period";
 import { recordActivity } from "../services/activity/log";
 import { FinanceFileError, MAX_BASE64_LENGTH, storeUpload, fileMeta } from "../services/finance/files";
@@ -155,7 +156,8 @@ export function registerFinanceRoutes(app: FastifyInstance, prisma: PrismaClient
   app.get("/finance/summary", { onRequest: staffOnly(READ), schema: SCHEMAS.summary }, async (request, reply) => {
     const r = rangeOr400(request.query as { from?: string; to?: string }, reply);
     if (!r) return;
-    return reply.send(summaryView(await loadBooks(prisma), r.from, r.to));
+    const [books, drivers] = await Promise.all([loadBooks(prisma), driverMoneyTotals(prisma, r.from, r.to)]);
+    return reply.send({ ...summaryView(books, r.from, r.to), drivers });
   });
 
   app.get("/finance/entries", { onRequest: staffOnly(READ), schema: SCHEMAS.entries }, async (request, reply) => {
@@ -293,3 +295,28 @@ export function registerFinanceRoutes(app: FastifyInstance, prisma: PrismaClient
   });
 }
 
+/**
+ * Drivers' money for the Finance page (2026-12-03), totals only (investors see
+ * Finance too): the launch bonus earned in the range, what CampusRide owes
+ * drivers now (bonus beyond their commission, to pay out), and what drivers
+ * owe CampusRide now.
+ */
+async function driverMoneyTotals(prisma: PrismaClient, from: Date | null, to: Date | null) {
+  const [balances, bonus] = await Promise.all([
+    driverBalances(prisma),
+    prisma.driverDailyBonus.aggregate({
+      where: { day: { ...(from ? { gte: from } : {}), ...(to ? { lt: to } : {}) } },
+      _sum: { amountPesewas: true },
+    }),
+  ]);
+  let owedToDrivers = 0;
+  let driversOwed = 0;
+  let owedByDrivers = 0;
+  for (const b of balances.values()) {
+    if (b.balancePesewas < 0) {
+      owedToDrivers += -b.balancePesewas;
+      driversOwed += 1;
+    } else owedByDrivers += b.balancePesewas;
+  }
+  return { bonusPesewas: bonus._sum.amountPesewas ?? 0, owedToDriversPesewas: owedToDrivers, driversOwed, owedByDriversPesewas: owedByDrivers };
+}

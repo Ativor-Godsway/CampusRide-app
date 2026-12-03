@@ -52,10 +52,10 @@
     }
   ],
   "madeWith": {
-    "sharedFare": 700,
+    "sharedFare": 800,
     "loneFare": 1500,
     "maxSharedRiders": 4,
     "commissionPct": 15,
-    "date": "2026-10-27"
+    "date": "2026-12-02"
   }
 }
