@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   nextTripEstimate,
   nextTripOfferLine,
-  nextTripRiderEta,
+  NEXT_TRIP_RIDER_CANCEL_NOTE,
+  NEXT_TRIP_RIDER_LINE,
+  NEXT_TRIP_RIDER_TITLE,
   parseRiderNextTrip,
   queuedNextTripLine,
 } from "./nextTrip";
@@ -43,16 +45,34 @@ describe("wording", () => {
     expect(queuedNextTripLine({ pickupName: "Balme Library", dropoffName: "Night Market", farePesewas: 700 })).toBe(
       "Next: Balme Library → Night Market · GH₵7",
     );
-    expect(nextTripRiderEta({ minutesToPickup: 0.2 })).toBe("About 1 min");
+    // The rider's words never give minutes or a stop count (15 Dec).
+    for (const line of [NEXT_TRIP_RIDER_TITLE, NEXT_TRIP_RIDER_LINE, NEXT_TRIP_RIDER_CANCEL_NOTE]) {
+      expect(line).not.toMatch(/\d|\bmin|stop/i);
+    }
   });
 });
 
 describe("the rider's search status", () => {
-  it("reads nextTrip, and leaves it null when absent or junk", () => {
-    expect(parseRiderNextTrip({ minutesToPickup: 6.4 })).toEqual({ minutesToPickup: 6 });
-    expect(parseRiderNextTrip({ minutesToPickup: "6" })).toBeNull();
+  it("reads nextTrip with its driver card, drops any minutes, and leaves it null when absent or junk", () => {
+    const driver = { firstName: "Kofi", phone: "+233240000001", carMake: "Toyota", carModel: "Vitz", carColor: "Silver", plate: "GR 1234-24", photoUrl: null };
+    expect(parseRiderNextTrip({ driver })).toEqual({ driver });
+    // An older server's minutes are never kept.
+    expect(parseRiderNextTrip({ minutesToPickup: 6.4, driver })).toEqual({ driver });
+    expect(parseRiderNextTrip({ minutesToPickup: 6 })).toEqual({ driver: null });
+    // A driver without a name isn't a card; missing car fields are null.
+    expect(parseRiderNextTrip({ driver: { phone: "x" } })).toEqual({ driver: null });
+    expect(parseRiderNextTrip({ driver: { firstName: "Kofi" } })?.driver).toEqual({
+      firstName: "Kofi",
+      phone: null,
+      carMake: null,
+      carModel: null,
+      carColor: null,
+      plate: null,
+      photoUrl: null,
+    });
     expect(parseRiderNextTrip(null)).toBeNull();
-    expect(parseRideSearchStatus({ rideId: "r1", nextTrip: { minutesToPickup: 4 } })?.nextTrip).toEqual({ minutesToPickup: 4 });
+    expect(parseRiderNextTrip("queued")).toBeNull();
+    expect(parseRideSearchStatus({ rideId: "r1", nextTrip: { driver } })?.nextTrip).toEqual({ driver });
     expect(parseRideSearchStatus({ rideId: "r1" })?.nextTrip).toBeNull();
   });
 });

@@ -831,7 +831,12 @@ export interface LiveTrip {
   driverUserId: string;
   status: string;
   type: "LONE" | "SHARED";
+  /** Riders in the car or still to be picked up now. */
   riders: number;
+  /** Seats picked up and not yet dropped off. Optional: older servers don't send it. */
+  onBoard?: number;
+  /** Seats still to be picked up. Optional: older servers don't send it. */
+  toPickUp?: number;
   stops: Array<{ kind: "pickup" | "dropoff"; latitude: number; longitude: number; label: string; done: boolean }>;
 }
 

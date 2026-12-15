@@ -206,7 +206,9 @@ export interface PassengerTransitionOptions {
  *   IN_PROGRESS (through ARRIVED if needed — RIDE_TRANSITIONS is checked for
  *   each hop).
  * - PICKED_UP -> DROPPED_OFF: stamps fareCharged from lockedFare and
- *   droppedOffAt; the last active passenger's drop-off completes the ride.
+ *   droppedOffAt, and lowers occupancy to the seats still in the car or
+ *   waiting for it (0 once the last rider is out); the last active
+ *   passenger's drop-off completes the ride.
  *
  * Seats are independent: nothing here makes one rider wait for another, so
  * the driver can pick up and drop off in any order (a drop-off still needs
@@ -234,11 +236,23 @@ export async function applyPassengerTransition(
   return prisma.$transaction(async (tx) => {
     // Lock the ride row, found through the passenger, in one round trip.
     // Locking before reading siblings is what serializes concurrent actions
-    // on the same car.
-    const locked = await tx.$queryRaw<Ride[]>`
-      SELECT r.* FROM "Ride" r
-      WHERE r.id = (SELECT "rideId" FROM "RidePassenger" WHERE id = ${passengerId})
-      FOR UPDATE`;
+    // on the same car. A drop-off locks it by writing its occupancy at once
+    // (an UPDATE takes the same row lock): the seats still in the car or
+    // waiting for it, without this rider's. No extra round trip (the
+    // driverRoundTrips budget); a refused drop-off rolls it back with the rest.
+    const locked =
+      toStatus === "DROPPED_OFF"
+        ? await tx.$queryRaw<Ride[]>`
+            UPDATE "Ride" r SET occupancy = (
+              SELECT COALESCE(SUM(p.seats), 0)::int FROM "RidePassenger" p
+              WHERE p."rideId" = r.id AND p.id <> ${passengerId} AND p.status IN ('WAITING', 'ARRIVED', 'PICKED_UP')
+            )
+            WHERE r.id = (SELECT "rideId" FROM "RidePassenger" WHERE id = ${passengerId})
+            RETURNING r.*`
+        : await tx.$queryRaw<Ride[]>`
+            SELECT r.* FROM "Ride" r
+            WHERE r.id = (SELECT "rideId" FROM "RidePassenger" WHERE id = ${passengerId})
+            FOR UPDATE`;
     const ride = locked[0];
     if (!ride || (options.expectedRideId && ride.id !== options.expectedRideId)) {
       throw new PassengerNotFoundError(passengerId);
@@ -335,8 +349,14 @@ export async function applyPassengerTransition(
       }
     }
 
-    if (toStatus === "DROPPED_OFF" && !others.some((p) => isActivePassengerStatus(p.status))) {
-      hop("COMPLETED");
+    if (toStatus === "DROPPED_OFF") {
+      // Seats still in the car or waiting for it (15 Dec): a drop-off frees its
+      // seats, as a cancel does, so occupancy never counts riders already out.
+      // The lock above wrote it; written again only if the seats read since
+      // (after the lock) say otherwise.
+      const left = seatsTaken(others);
+      if (ride.occupancy !== left) rideData.occupancy = left;
+      if (!others.some((p) => isActivePassengerStatus(p.status))) hop("COMPLETED");
     }
 
     if (toStatus === "CANCELLED") {
@@ -500,6 +520,8 @@ export async function undoPassengerStep(
     // A pickup undone: the car goes back to before its first pickup if no
     // one is in it (or has been carried) any more.
     const rideData: Prisma.RideUpdateInput = {};
+    // A drop-off undone: that rider's seats count again.
+    if (step === "dropoff") rideData.occupancy = seatsTaken(allPassengers);
     const moving = allPassengers.some((p) => p.status === "PICKED_UP" || p.status === "DROPPED_OFF");
     const waitedFor = allPassengers.some((p) => p.status === "ARRIVED");
     if (step === "pickup" && !moving) {

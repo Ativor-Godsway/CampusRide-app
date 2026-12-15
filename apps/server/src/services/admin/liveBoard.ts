@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { bookingSeats } from "@rida/shared";
 import { liveDriverWhere } from "../zones/driverLiveness";
 import { freshDriverPositions } from "../zones/livePositions";
 import { driverPresenceOf } from "../zones/driverPresence";
@@ -16,6 +17,28 @@ import { waitingRequests } from "./liveRequests";
  *
  * Positions are exact (admins only), not the rounded ones riders' Home map gets.
  */
+
+/**
+ * Who is in a car on the trip right now, in seats (a booking for 2 counts
+ * 2): picked up and not yet dropped off, and still to be picked up (waiting
+ * or arrived at). Dropped-off, no-show and cancelled riders never count
+ * (15 Dec: Live used to count every booking the trip ever had). A trip with
+ * no seat rows (older rows) counts its own riders by the trip's state.
+ */
+export function liveTripCounts(
+  passengers: readonly { status: string; seats?: number | null }[],
+  trip: { status: string; occupancy: number },
+): { onBoard: number; toPickUp: number } {
+  if (passengers.length === 0) {
+    const people = Math.max(1, trip.occupancy);
+    return trip.status === "IN_PROGRESS" ? { onBoard: people, toPickUp: 0 } : { onBoard: 0, toPickUp: people };
+  }
+  const count = (keep: (status: string) => boolean) => passengers.reduce((n, p) => (keep(p.status) ? n + bookingSeats(p) : n), 0);
+  return {
+    onBoard: count((s) => s === "PICKED_UP"),
+    toPickUp: count((s) => s === "WAITING" || s === "ARRIVED"),
+  };
+}
 
 /** A live position this old still puts the car on the map. */
 export const LIVE_POSITION_FRESH_MS = 2 * 60_000;
@@ -37,7 +60,12 @@ interface BoardTrip {
   driverUserId: string;
   status: string;
   type: "LONE" | "SHARED";
+  /** Riders in the car or still to be picked up now (onBoard + toPickUp). */
   riders: number;
+  /** Seats picked up and not yet dropped off. */
+  onBoard: number;
+  /** Seats still to be picked up (waiting or arrived at). */
+  toPickUp: number;
   stops: Array<{ kind: "pickup" | "dropoff"; latitude: number; longitude: number; label: string; done: boolean }>;
 }
 
@@ -68,6 +96,7 @@ async function readBoard(prisma: PrismaClient): Promise<Board> {
         driverId: true,
         status: true,
         type: true,
+        occupancy: true,
         pickupLat: true,
         pickupLng: true,
         pickupLabel: true,
@@ -80,6 +109,7 @@ async function readBoard(prisma: PrismaClient): Promise<Board> {
           where: { status: { not: "CANCELLED" } },
           select: {
             status: true,
+            seats: true,
             pickupLat: true,
             pickupLng: true,
             pickupLabel: true,
@@ -156,12 +186,16 @@ async function readBoard(prisma: PrismaClient): Promise<Board> {
     })),
     trips: trips.map((t) => {
       const seats = t.passengers.length ? t.passengers : [{ ...t, status: "WAITING" as const }];
+      // Only riders still in the car or waiting for it: dropped-off ones stay on the map as done stops.
+      const { onBoard, toPickUp } = liveTripCounts(t.passengers, t);
       return {
         rideId: t.id,
         driverUserId: t.driverId!,
         status: t.status,
         type: t.type,
-        riders: t.passengers.length,
+        riders: onBoard + toPickUp,
+        onBoard,
+        toPickUp,
         stops: seats.flatMap((s) => [
           {
             kind: "pickup" as const,
