@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { getLive, getPlaces, type AdminPlace, type Live, type LiveDriver, type LiveRequest } from "../api";
+import { getLive, getPlaces, type AdminPlace, type Live, type LiveDriver, type LiveRequest, type LiveTrip } from "../api";
 import { useToken } from "../auth";
 import { Chip } from "../components/Chip";
 import { Loaded } from "../components/States";
@@ -31,10 +31,20 @@ export function offerLine(r: Pick<LiveRequest, "offeredTo" | "declined" | "timed
   return `Offered to ${r.offeredTo} ${r.offeredTo === 1 ? "driver" : "drivers"}${answered ? `, ${answered}` : ""}`;
 }
 
+/**
+ * "2 on board · 1 to pick up": only riders still in the car or waiting for
+ * it (never dropped-off, no-show or cancelled ones). An older server sends
+ * only a total: "3 riders".
+ */
+export function tripRidersLine(trip: Pick<LiveTrip, "riders" | "onBoard" | "toPickUp">): string {
+  if (trip.onBoard === undefined || trip.toPickUp === undefined) return `${trip.riders} ${trip.riders === 1 ? "rider" : "riders"}`;
+  return `${trip.onBoard} on board · ${trip.toPickUp} to pick up`;
+}
+
 function driverStatus(d: LiveDriver, live: Live): { label: string; tone: "green" | "dark" } {
   if (d.status === "ON_TRIP") {
     const trip = live.trips.find((t) => t.driverUserId === d.userId);
-    return { label: `On trip${trip ? ` · ${trip.riders} ${trip.riders === 1 ? "rider" : "riders"}` : ""}`, tone: "dark" };
+    return { label: `On trip${trip ? ` · ${tripRidersLine(trip)}` : ""}`, tone: "dark" };
   }
   return { label: "Waiting", tone: "green" };
 }

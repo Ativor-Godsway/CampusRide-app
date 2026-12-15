@@ -3,8 +3,8 @@ import { ActivityIndicator, Animated, Easing, StyleSheet, View } from "react-nat
 import { Ionicons } from "@expo/vector-icons";
 import {
   NEXT_TRIP_RIDER_CANCEL_NOTE,
+  NEXT_TRIP_RIDER_LINE,
   NEXT_TRIP_RIDER_TITLE,
-  nextTripRiderEta,
   FINISHING_TRIPS_AFTER_MS,
   SEARCH_STEP_DONE_MS,
   SEARCH_TIP_MS,
@@ -13,9 +13,11 @@ import {
   searchTips,
   type RideSearchStatus,
   type RideType,
+  type RiderNextTripDriver,
   type SearchStepView,
 } from "@rida/shared";
-import { Button, Text, colors, serverNow, spacing, useReduceMotion } from "@rida/mobile-shared";
+import { Button, IconButton, Text, callPhone, colors, serverNow, spacing, useReduceMotion, type RideDriverInfo } from "@rida/mobile-shared";
+import { DriverRow } from "./DriverTripContent";
 
 /** When the screen next changes by itself (a step's tick, the "finishing trips" line). */
 const BOUNDARIES_MS = [SEARCH_STEP_DONE_MS.send, SEARCH_STEP_DONE_MS.offer, SEARCH_STEP_DONE_MS.check, FINISHING_TRIPS_AFTER_MS];
@@ -85,9 +87,11 @@ export function SearchingPanel({
   const note = searchLiveNote(elapsed, status);
   const tips = searchTips(status);
 
-  // A driver finishing a trip nearby took it as their next trip (@rida/shared rides/nextTrip).
+  // A driver finishing a nearby trip took it as their next trip (@rida/shared
+  // rides/nextTrip). No minutes and no stop count (15 Dec): who's coming, how
+  // to reach them, and that they come right after their current drop-off.
   if (status?.nextTrip) {
-    const eta = nextTripRiderEta(status.nextTrip);
+    const driver = status.nextTrip.driver;
     return (
       <View style={styles.section} testID="search-next-trip">
         <View style={styles.heading}>
@@ -98,14 +102,9 @@ export function SearchingPanel({
             {rideType === "SHARED" ? "Shared" : "Ride alone"} · {priceLabel} · Cash
           </Text>
         </View>
-        <View style={styles.line} accessible accessibilityLiveRegion="polite" accessibilityLabel={`${eta} to your pickup`}>
-          <Ionicons name="time-outline" size={20} color={colors.green600} />
-          <Text variant="title3" tabular testID="search-next-trip-eta">
-            {eta}
-          </Text>
-        </View>
+        {driver ? <NextTripDriverCard driver={driver} /> : null}
         <Text variant="subhead" color="secondary">
-          They&rsquo;ll head to you as soon as they drop off their current rider. {NEXT_TRIP_RIDER_CANCEL_NOTE}
+          {NEXT_TRIP_RIDER_LINE} {NEXT_TRIP_RIDER_CANCEL_NOTE}
         </Text>
         <Button label="Cancel" variant="danger" onPress={onCancel} />
       </View>
@@ -326,7 +325,41 @@ function RotatingTips({ tips }: { tips: readonly string[] }) {
 
 const MARK = 24;
 
+/** The queued next trip's driver: the usual driver row (photo, first name, car, plate) and Call. */
+function NextTripDriverCard({ driver }: { driver: RiderNextTripDriver }) {
+  // DriverRow's shape (the trip screen's); a next trip shows no rating.
+  const info: RideDriverInfo = {
+    driverId: "",
+    name: driver.firstName,
+    phone: driver.phone,
+    carMake: driver.carMake,
+    carModel: driver.carModel,
+    carColor: driver.carColor,
+    plate: driver.plate,
+    rating: null,
+    photoUrl: driver.photoUrl,
+  };
+  return (
+    <View style={styles.nextTripDriver} testID="search-next-trip-driver">
+      <View style={styles.nextTripDriverRow}>
+        <DriverRow driver={info} compact />
+      </View>
+      {driver.phone ? (
+        <IconButton
+          icon="call-outline"
+          label="Call"
+          accessibilityLabel={`Call ${driver.firstName}`}
+          onPress={() => void callPhone(driver.phone, driver.firstName)}
+          testID="search-next-trip-call"
+        />
+      ) : null}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  nextTripDriver: { flexDirection: "row", alignItems: "center", gap: spacing[3] },
+  nextTripDriverRow: { flex: 1 },
   section: { gap: spacing[4] },
   heading: { gap: spacing[1] },
   steps: { gap: spacing[3] },

@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { busiestLine, changeLine, tomorrowLine } from "./Overview";
 import { verdictChip, whenMost } from "./SupplyDemand";
-import { offerLine } from "./LiveMap";
+import { offerLine, tripRidersLine } from "./LiveMap";
 import { CASH_STATUS, oldestWords } from "./CashOwed";
 import { driverNow } from "./Drivers";
 import { heatRadius } from "../charts/math";
@@ -109,5 +109,14 @@ describe("Overview: tomorrow's scheduled rides", () => {
   it("one line of counts", () => {
     expect(tomorrowLine({ bookings: 4, seats: 6, cars: 3 })).toBe("4 bookings · 6 seats · 3 cars");
     expect(tomorrowLine({ bookings: 1, seats: 1, cars: 1 })).toBe("1 booking · 1 seat · 1 car");
+  });
+});
+
+describe("Live: riders in a car on a trip", () => {
+  it("'2 on board · 1 to pick up', from the live counts; an older server's total as before", () => {
+    expect(tripRidersLine({ riders: 3, onBoard: 2, toPickUp: 1 })).toBe("2 on board · 1 to pick up");
+    expect(tripRidersLine({ riders: 1, onBoard: 0, toPickUp: 1 })).toBe("0 on board · 1 to pick up");
+    expect(tripRidersLine({ riders: 3 })).toBe("3 riders");
+    expect(tripRidersLine({ riders: 1 })).toBe("1 rider");
   });
 });

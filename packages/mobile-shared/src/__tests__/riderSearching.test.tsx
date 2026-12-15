@@ -343,23 +343,59 @@ describe("the panel's motion", () => {
     expect(screen.getByText("Finding drivers near Akuafo Hall…")).toBeOnTheScreen();
   });
 
-  it("a busy driver took it as their next trip: 'finishing a trip nearby', about N min, free to cancel", async () => {
+  it("a busy driver took it as their next trip: who's coming, Call, free to cancel, and no minutes anywhere", async () => {
+    const { Linking } = require("react-native") as typeof import("react-native"); // eslint-disable-line @typescript-eslint/no-require-imports
+    const opened: string[] = [];
+    jest.spyOn(Linking, "openURL").mockImplementation(async (url: string) => {
+      opened.push(url);
+      return true;
+    });
     const cancel = jest.fn();
-    await render(
+    const view = await render(
       <SearchingPanel
         pickupPlaceName="Akuafo Hall"
         rideType="LONE"
         priceLabel="GH₵15"
         broadcastStartedAt={new Date(Date.now() - 30 * SECOND).toISOString()}
-        status={{ ...searchStatus(), nextTrip: { minutesToPickup: 6 } }}
+        status={{
+          ...searchStatus(),
+          nextTrip: {
+            driver: { firstName: "Kofi", phone: "+233 24 000 0001", carMake: "Toyota", carModel: "Vitz", carColor: "Silver", plate: "GR 1234-24", photoUrl: null },
+          },
+        }}
         onCancel={cancel}
       />,
     );
-    expect(screen.getByText("Your driver is finishing a trip nearby")).toBeOnTheScreen();
-    expect(screen.getByTestId("search-next-trip-eta")).toHaveTextContent("About 6 min");
+    expect(screen.getByText("Your driver is finishing a nearby trip")).toBeOnTheScreen();
+    expect(screen.getByText(/They'll come for you right after their current drop-off\./)).toBeOnTheScreen();
     expect(screen.getByText(/You can cancel for free until they start heading to you\./)).toBeOnTheScreen();
+    // The driver card: first name, car, plate.
+    expect(screen.getByText("Kofi")).toBeOnTheScreen();
+    expect(screen.getByText("Silver Toyota Vitz")).toBeOnTheScreen();
+    expect(screen.getByText("GR 1234-24")).toBeOnTheScreen();
+    // No minutes and no stop count, anywhere on the screen.
+    expect(screen.queryByTestId("search-next-trip-eta")).toBeNull();
+    expect(JSON.stringify(view.toJSON())).not.toMatch(/\bmin\b|minute|\bstops?\b/i);
     expect(screen.queryByText("Finding your driver")).toBeNull();
+    await fireEvent.press(screen.getByLabelText("Call Kofi"));
+    expect(opened).toEqual(["tel:+233240000001"]);
     await fireEvent.press(screen.getByText("Cancel"));
     expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("a next trip whose driver couldn't be read: the same words, no card and no Call", async () => {
+    await render(
+      <SearchingPanel
+        pickupPlaceName="Akuafo Hall"
+        rideType="SHARED"
+        priceLabel="GH₵7"
+        broadcastStartedAt={new Date(Date.now() - 30 * SECOND).toISOString()}
+        status={{ ...searchStatus(), nextTrip: { driver: null } }}
+        onCancel={() => {}}
+      />,
+    );
+    expect(screen.getByText("Your driver is finishing a nearby trip")).toBeOnTheScreen();
+    expect(screen.queryByTestId("search-next-trip-driver")).toBeNull();
+    expect(screen.queryByText("Call")).toBeNull();
   });
 });

@@ -263,6 +263,37 @@ describe("stops in any order, three riders", () => {
   });
 });
 
+describe("Ride.occupancy follows who is still in the car (15 Dec)", () => {
+  it("each drop-off lowers it, an undone drop-off puts the seat back, and the last drop-off leaves 0", async () => {
+    const { ali, bill, kofi, carId, act, undo, pickUp } = await carOfThree();
+    expect((await rideOf(carId)).occupancy).toBe(3);
+    await pickUp(ali);
+    await pickUp(bill);
+    await pickUp(kofi);
+    expect((await rideOf(carId)).occupancy).toBe(3);
+
+    await act(bill, "dropoff");
+    expect((await rideOf(carId)).occupancy).toBe(2);
+    expect((await undo(bill, "dropoff")).statusCode).toBe(200);
+    expect((await rideOf(carId)).occupancy).toBe(3);
+
+    await act(bill, "dropoff");
+    await act(kofi, "dropoff");
+    expect((await rideOf(carId)).occupancy).toBe(1);
+    await act(ali, "dropoff");
+    expect(await rideOf(carId)).toMatchObject({ status: "COMPLETED", occupancy: 0 });
+  });
+
+  it("a drop-off then a cancel of a waiting rider: only the rider still on board counts", async () => {
+    const { ali, bill, kofi, carId, driver, seatOf, act, pickUp } = await carOfThree();
+    await pickUp(ali);
+    await pickUp(bill);
+    await act(bill, "dropoff");
+    expect((await driver.post(`/rides/${carId}/passengers/${seatOf(kofi)}/cancel`, {})).statusCode).toBe(200);
+    expect(await rideOf(carId)).toMatchObject({ status: "IN_PROGRESS", occupancy: 1 });
+  });
+});
+
 describe("undo", () => {
   it("a pickup, within the window: the seat goes back, and so does the car if no one else is in it", async () => {
     const { bill, carId, seatOf, undo, pickUp } = await carOfThree();

@@ -16,6 +16,7 @@ import {
   type NextTripOffer,
   type NextTripState,
   type QueuedNextTrip,
+  type RiderNextTripDriver,
 } from "@rida/shared";
 import { config } from "../../config";
 import { logger } from "../../lib/logger";
@@ -296,6 +297,12 @@ const OFFER_INCLUDE = {
   rider: { select: { name: true } },
 } as const;
 
+/**
+ * The queued trip, read for the driver it is queued on: the offer's fields
+ * plus the rider's phone (only ever read for the driver it is queued on).
+ */
+const QUEUED_INCLUDE = { ...OFFER_INCLUDE, rider: { select: { name: true, phone: true } } } as const;
+
 /** GET /driver/next-trip: the open offer to this driver and their queued next trip. */
 export async function nextTripStateOf(prisma: PrismaClient, driverUserId: string, now: Date = new Date()): Promise<NextTripState> {
   const open = openOfferOf(driverUserId, now.getTime());
@@ -306,9 +313,12 @@ export async function nextTripStateOf(prisma: PrismaClient, driverUserId: string
           include: OFFER_INCLUDE,
         })
       : null,
+    // Queued on THIS driver and still waiting: the only place the rider's
+    // phone is read before the trip starts. Cancelled, given back or taken by
+    // someone else, it no longer matches, so the phone goes with it.
     prisma.ride.findFirst({
       where: { status: "REQUESTED", driverId: null, nextTripDriverId: driverUserId },
-      include: OFFER_INCLUDE,
+      include: QUEUED_INCLUDE,
       orderBy: { nextTripQueuedAt: "asc" },
     }),
   ]);
@@ -320,12 +330,13 @@ export async function nextTripStateOf(prisma: PrismaClient, driverUserId: string
   };
 }
 
-function queuedView(ride: OfferRide & { rider: { name: string } }, minutesToPickup: number): QueuedNextTrip {
+function queuedView(ride: OfferRide & { rider: { name: string; phone: string } }, minutesToPickup: number): QueuedNextTrip {
   return {
     rideId: ride.id,
     type: ride.type,
     seats: ride.occupancy,
     riderFirstName: firstName(ride.rider.name) || null,
+    riderPhone: ride.rider.phone || null,
     ...names(ride),
     ...money(ride),
     minutesToPickup,
@@ -335,6 +346,29 @@ function queuedView(ride: OfferRide & { rider: { name: string } }, minutesToPick
 
 function changed(driverUserId: string, rideId: string, change: NextTripChange): void {
   emitToDrivers([driverUserId], DRIVER_EVENTS.NEXT_TRIP_CHANGED, { rideId, change });
+}
+
+/**
+ * The rider's card for the driver their request is queued on (rider's
+ * search status): first name, car, plate, photo and phone, so they can
+ * call each other as soon as it is accepted. Null when the driver can't be
+ * read. Only asked for while the request is queued (searchStatus.ts).
+ */
+export async function nextTripDriverCard(prisma: PrismaClient, driverUserId: string): Promise<RiderNextTripDriver | null> {
+  const user = await prisma.user.findUnique({
+    where: { id: driverUserId },
+    select: { name: true, phone: true, driver: { select: { carMake: true, carModel: true, carColor: true, plate: true, photoUrl: true } } },
+  });
+  if (!user) return null;
+  return {
+    firstName: firstName(user.name) || user.name,
+    phone: user.phone || null,
+    carMake: user.driver?.carMake ?? null,
+    carModel: user.driver?.carModel ?? null,
+    carColor: user.driver?.carColor ?? null,
+    plate: user.driver?.plate ?? null,
+    photoUrl: user.driver?.photoUrl ?? null,
+  };
 }
 
 // ─── Offering ───────────────────────────────────────────────────────────────
@@ -520,7 +554,11 @@ export async function acceptNextTrip(
   // Their trip ended while they were deciding: it is their trip now.
   const started = await startQueuedNextTrip(prisma, driverUserId);
   if (started) return { started, queued: null };
-  const full = await prisma.ride.findUnique({ where: { id: rideId }, include: OFFER_INCLUDE });
+  // Still queued on this driver (the rider may have cancelled in between): their view, rider's phone included.
+  const full = await prisma.ride.findFirst({
+    where: { id: rideId, status: "REQUESTED", driverId: null, nextTripDriverId: driverUserId },
+    include: QUEUED_INCLUDE,
+  });
   return { started: null, queued: full ? queuedView(full, eta ?? full.nextTripEtaMin ?? 1) : null };
 }
 

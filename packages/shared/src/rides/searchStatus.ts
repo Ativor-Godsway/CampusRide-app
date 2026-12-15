@@ -55,7 +55,8 @@ export interface RideSearchStatus {
   cars: NearbyCar[];
   /**
    * A busy driver has this request queued as their next trip (rides/nextTrip):
-   * "Your driver is finishing a trip nearby. About 6 min". Null or absent: not queued.
+   * "Your driver is finishing a nearby trip", with who they are and how to
+   * reach them (no minutes). Null or absent: not queued.
    */
   nextTrip?: RiderNextTrip | null;
 }

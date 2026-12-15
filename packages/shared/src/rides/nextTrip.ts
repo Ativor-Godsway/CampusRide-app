@@ -94,6 +94,13 @@ export interface QueuedNextTrip {
   type: "LONE" | "SHARED";
   seats: number;
   riderFirstName: string | null;
+  /**
+   * The rider's phone, so the driver can call or text them as soon as they
+   * accept (15 Dec: drivers had no way to reach a queued rider). Sent only
+   * to the driver it is queued on, only while it is queued; null when the
+   * rider's record can't be read. Optional: older servers don't send it.
+   */
+  riderPhone?: string | null;
   pickupName: string;
   dropoffName: string;
   farePesewas: number;
@@ -126,24 +133,57 @@ export function queuedNextTripLine(trip: { pickupName: string; dropoffName: stri
   return `Next: ${trip.pickupName} → ${trip.dropoffName} · ${formatCedis(trip.farePesewas)}`;
 }
 
-/** The rider's search screen while a busy driver has their request queued. */
+/** The driver a rider's queued next trip is with: who to look for and how to reach them. */
+export interface RiderNextTripDriver {
+  /** First name only. */
+  firstName: string;
+  phone: string | null;
+  carMake: string | null;
+  carModel: string | null;
+  carColor: string | null;
+  plate: string | null;
+  photoUrl: string | null;
+}
+
+/**
+ * The rider's search screen while a busy driver has their request queued.
+ * No minutes (15 Dec): the estimate was often far off and long numbers made
+ * riders give up, so the rider is told only that the driver comes right
+ * after their current drop-off. (Rider builds from before 15 Dec read a
+ * `minutesToPickup` here; the server no longer sends it, so they show their
+ * ordinary "Finding your driver" screen while it is queued.)
+ */
 export interface RiderNextTrip {
-  /** About when the driver reaches the pickup (minutes, at least 1). */
-  minutesToPickup: number;
+  /** Null: the driver's record couldn't be read (the screen then names nobody). */
+  driver: RiderNextTripDriver | null;
 }
 
-export const NEXT_TRIP_RIDER_TITLE = "Your driver is finishing a trip nearby";
+export const NEXT_TRIP_RIDER_TITLE = "Your driver is finishing a nearby trip";
 
-/** "About 6 min". */
-export function nextTripRiderEta(next: RiderNextTrip): string {
-  return `About ${Math.max(1, Math.round(next.minutesToPickup))} min`;
-}
+export const NEXT_TRIP_RIDER_LINE = "They'll come for you right after their current drop-off.";
 
 export const NEXT_TRIP_RIDER_CANCEL_NOTE = "You can cancel for free until they start heading to you.";
 
-/** The rider's search status field, checked (null: not queued, or a bad value). */
+const text = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v : null);
+
+function parseNextTripDriver(raw: unknown): RiderNextTripDriver | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const d = raw as Record<string, unknown>;
+  const firstName = text(d.firstName);
+  if (!firstName) return null;
+  return {
+    firstName,
+    phone: text(d.phone),
+    carMake: text(d.carMake),
+    carModel: text(d.carModel),
+    carColor: text(d.carColor),
+    plate: text(d.plate),
+    photoUrl: text(d.photoUrl),
+  };
+}
+
+/** The rider's search status field, checked (null: not queued). Any minutes in it are ignored. */
 export function parseRiderNextTrip(raw: unknown): RiderNextTrip | null {
   if (typeof raw !== "object" || raw === null) return null;
-  const m = (raw as Record<string, unknown>).minutesToPickup;
-  return typeof m === "number" && Number.isFinite(m) && m >= 0 ? { minutesToPickup: Math.max(1, Math.round(m)) } : null;
+  return { driver: parseNextTripDriver((raw as Record<string, unknown>).driver) };
 }

@@ -20,7 +20,7 @@ import { dispatchPlan } from "./dispatch";
 import { noteSearchDispatched, searchProgress } from "./searchProgress";
 import { ACTIVE_DRIVER_STATUSES } from "./stateMachine";
 import { waitFeeSettings } from "./waitFee";
-import { minutesToPickupFor } from "./nextTrip";
+import { nextTripDriverCard } from "./nextTrip";
 
 /**
  * The rider's "Finding your driver" screen (@rida/shared rides/searchStatus):
@@ -150,7 +150,7 @@ async function buildStatus(
         : null;
   const nearZones = computeEligibleZoneSet(ride.pickupZoneId, adjacency);
 
-  const [cars, busyZones, olderNearby, wait, nextTripMinutes] = await Promise.all([
+  const [cars, busyZones, olderNearby, wait, nextTripDriver] = await Promise.all([
     // Review demo searches see no real cars.
     ride.isReviewDemo ? Promise.resolve({ cars: [], nearestMeters: null }) : carsNear(prisma, pickup, now, progress.declined),
     ride.isReviewDemo ? Promise.resolve([]) : onTripZones(prisma, now),
@@ -164,8 +164,8 @@ async function buildStatus(
       },
     }),
     usualWait(prisma, now),
-    // Queued on a busy driver (services/ride/nextTrip.ts): about when they reach the pickup, worked out afresh each time.
-    ride.nextTripDriverId ? minutesToPickupFor(prisma, ride.nextTripDriverId, ride) : Promise.resolve(null),
+    // Queued on a busy driver (services/ride/nextTrip.ts): who they are and how to reach them. No minutes (15 Dec).
+    ride.nextTripDriverId ? nextTripDriverCard(prisma, ride.nextTripDriverId) : Promise.resolve(null),
   ]);
 
   const driversOnTrips: SearchScope | null =
@@ -185,7 +185,8 @@ async function buildStatus(
     usualWait: wait,
     freeWaitSeconds,
     cars: cars.cars,
-    nextTrip: ride.nextTripDriverId ? { minutesToPickup: nextTripMinutes ?? ride.nextTripEtaMin ?? 1 } : null,
+    // Only while queued: searchStatusOf returns nothing once it starts, is cancelled or goes back to search.
+    nextTrip: ride.nextTripDriverId ? { driver: nextTripDriver } : null,
   };
 }
 
