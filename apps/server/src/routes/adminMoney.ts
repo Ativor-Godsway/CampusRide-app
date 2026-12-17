@@ -72,6 +72,7 @@ export const SETTINGS_SECTIONS: Record<string, readonly string[]> = {
   commission: ["commission.settings", "commission.terms"],
   notifications: ["launch.update", "notification.send", "notification.launch", "notification.opening"],
   admins: ["admin.passkey.add", "admin.passkey.remove", "admin.rename"],
+  wrapped: ["wrapped.settings"],
 };
 
 function sendError(reply: FastifyReply, err: unknown) {

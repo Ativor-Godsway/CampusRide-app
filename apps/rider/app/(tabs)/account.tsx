@@ -16,6 +16,7 @@ import {
 } from "@rida/mobile-shared";
 import { TAB_SCREEN_BOTTOM_PADDING } from "../../lib/layout";
 import { useActiveRide } from "../../lib/activeRide";
+import { useMyWrapped } from "../../lib/wrapped";
 
 /**
  * Account tab: who's signed in, then grouped rows — the account itself
@@ -28,6 +29,7 @@ export default function AccountTab() {
   const hasEmergencyContact = Boolean(user?.emergencyContactName && user?.emergencyContactPhone);
 
   const { data: activeRide } = useActiveRide();
+  const { wrapped } = useMyWrapped();
   const confirmLogout = () => {
     // Logging out never cancels a ride; say so, so nobody logs out thinking
     // it does (or panics that it did).
@@ -81,6 +83,15 @@ export default function AccountTab() {
           leading={<ListRow.Icon name="notifications-outline" />}
           onPress={() => router.push("/notifications")}
         />
+        {wrapped ? (
+          <ListRow
+            divider
+            title="CampusRide Wrapped"
+            subtitle={`${wrapped.title}: your ride story`}
+            leading={<ListRow.Icon name="sparkles-outline" />}
+            onPress={() => router.push("/wrapped")}
+          />
+        ) : null}
       </View>
 
       <View>

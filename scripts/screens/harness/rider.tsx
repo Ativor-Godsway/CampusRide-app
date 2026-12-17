@@ -18,6 +18,8 @@ import PlanYourRide from "../../../apps/rider/app/ride/location";
 import ChooseRide from "../../../apps/rider/app/ride/type";
 import PickOnMap from "../../../apps/rider/app/ride/pick";
 import DeleteAccountRoute from "../../../apps/rider/app/delete-account";
+import WrappedRoute from "../../../apps/rider/app/wrapped";
+import { wrappedSlides, type WrappedResponse, type WrappedStory } from "@rida/shared";
 import { boot, refuse, type Routes, type Scene } from "./core";
 import {
   appMinVersions,
@@ -44,6 +46,8 @@ const signedIn: Routes = {
   "GET /rides/active": { ride: null },
   "GET /rides/mine": { rides: riderRides, nextCursor: null, hasMore: false },
   "PUT /me/push-token": { ok: true },
+  // CampusRide Wrapped: off unless a scene turns it on.
+  "GET /me/wrapped": { enabled: false },
   "POST /routes/legs": (body) =>
     roadRoute((body as { points: { latitude: number; longitude: number }[] }).points),
   // The server's prices for this trip: Shared by seats (2026-11-26), Ride alone.
@@ -65,6 +69,92 @@ const routeParams = {
     placeId: dropoff.id,
   }),
 };
+// ─── CampusRide Wrapped: one made-up rider per segment ─────────────────────
+const wrappedBase: WrappedStory = {
+  firstName: "Ama",
+  joinedAt: "2026-11-20T12:00:00.000Z",
+  riderNumber: 312,
+  weeks: 3,
+  requests: 14,
+  completed: 11,
+  spentPesewas: 8200,
+  activeDays: 9,
+  topPlaces: [
+    { name: "Balme Library", count: 6 },
+    { name: "Night Market", count: 4 },
+    { name: "Akuafo Hall", count: 3 },
+  ],
+  topRoute: { from: "Akuafo Hall", to: "Balme Library", count: 5 },
+  timeType: "EARLY_BIRD",
+  riderType: "SCHOLAR",
+  distinctPlaces: 4,
+  rideStyle: "SQUAD_RIDER",
+  segment: "REGULAR",
+  rank: null,
+  totalRiders: 987,
+  walkingKm: 14.2,
+  walkingMinutes: 170,
+};
+const wrappedStories: Record<string, WrappedStory> = {
+  "a-believer": {
+    ...wrappedBase,
+    firstName: "Esi",
+    segment: "BELIEVER",
+    requests: 2,
+    completed: 0,
+    spentPesewas: 0,
+    activeDays: 2,
+    riderType: "FOUNDING_RIDER",
+    timeType: "MIDDAY_RUSHER",
+    rideStyle: null,
+    walkingKm: 0,
+    walkingMinutes: 0,
+    topPlaces: [{ name: "University of Ghana Business School", count: 2 }],
+    topRoute: { from: "Volta Hall", to: "University of Ghana Business School", count: 2 },
+  },
+  "b-patient": {
+    ...wrappedBase,
+    firstName: "Kwame",
+    segment: "PATIENT",
+    requests: 12,
+    completed: 2,
+    spentPesewas: 1400,
+    activeDays: 7,
+    riderType: "COMMUTER",
+    timeType: "AFTERNOON_HUSTLER",
+    rideStyle: "SOLO_VIP",
+    walkingKm: 3.1,
+    walkingMinutes: 37,
+    topPlaces: [
+      { name: "Jean Nelson Aka Hall", count: 5 },
+      { name: "Main Gate", count: 4 },
+    ],
+    topRoute: { from: "Jean Nelson Aka Hall", to: "Main Gate", count: 4 },
+  },
+  "c-regular": wrappedBase,
+  "top10": { ...wrappedBase, riderType: "FOODIE", timeType: "LATE_BLOOMER", rank: 7, completed: 23, spentPesewas: 17100, rideStyle: "THE_PLANNER" },
+};
+const wrappedAnswer = (story: WrappedStory): WrappedResponse => ({
+  enabled: true,
+  title: "Semester 1",
+  story,
+  share: { imageUrl: "https://api.campusride.app/wrapped/x/card.png", pageUrl: "https://api.campusride.app/w/x" },
+});
+const wrappedScenes: Scene[] = Object.entries(wrappedStories).flatMap(([segment, story]) =>
+  wrappedSlides(story, "Semester 1").map(
+    (slide, i): Scene => ({
+      name: `wrapped-${segment}-${String(i + 1).padStart(2, "0")}-${slide.kind}`,
+      note: "still: no animation, no auto-advance",
+      user: rider,
+      routes: { ...signedIn, "GET /me/wrapped": wrappedAnswer(story) },
+      chain: [RootLayout, WrappedRoute],
+      pathname: "/wrapped",
+      params: { start: String(i), still: "1" },
+      settleMs: 2500,
+    }),
+  ),
+);
+
 const CODE_FIELD = "Verification code, 6 digits";
 const otp = (extra: Partial<Scene>): Scene => ({
   name: "otp",
@@ -443,6 +533,23 @@ const scenes: Scene[] = [
     chain: [RootLayout, TabsLayout, AccountTab],
     pathname: "/account",
   },
+  {
+    name: "home-wrapped",
+    note: "map: grey box",
+    user: rider,
+    routes: { ...signedIn, "GET /me/wrapped": wrappedAnswer(wrappedBase) },
+    chain: [RootLayout, TabsLayout, HomeTab],
+    pathname: "/",
+    position: here,
+  },
+  {
+    name: "account-wrapped",
+    user: rider,
+    routes: { ...signedIn, "GET /me/wrapped": wrappedAnswer(wrappedBase) },
+    chain: [RootLayout, TabsLayout, AccountTab],
+    pathname: "/account",
+  },
+  ...wrappedScenes,
   {
     name: "safety-screen",
     user: rider,

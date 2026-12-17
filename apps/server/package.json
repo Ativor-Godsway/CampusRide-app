@@ -52,6 +52,7 @@
     "lint:fix": "eslint src prisma --fix",
     "typecheck": "prisma generate && tsc -p tsconfig.json --noEmit",
     "test:coverage": "vitest run --coverage",
+    "wrapped:cards": "ts-node --transpile-only -r tsconfig-paths/register src/scripts/wrappedCards.ts",
     "staging:secrets": "ts-node --transpile-only -r tsconfig-paths/register src/scripts/staging/secrets.ts",
     "staging:seed": "ts-node --transpile-only -r tsconfig-paths/register src/scripts/staging/seedSetup.ts",
     "staging:accounts": "ts-node --transpile-only -r tsconfig-paths/register src/scripts/staging/accounts.ts",
@@ -69,6 +70,7 @@
     "@fastify/cors": "^11.3.0",
     "@fastify/helmet": "^13.1.1",
     "@prisma/client": "^5.14.0",
+    "@resvg/resvg-js": "2.6.2",
     "@rida/shared": "*",
     "@sentry/node": "^10.75.3",
     "@simplewebauthn/server": "14.0.3",
@@ -78,6 +80,7 @@
     "fastify": "^5.12.5",
     "jsonwebtoken": "^9.0.3",
     "prisma": "^5.14.0",
+    "satori": "0.64.3",
     "socket.io": "^4.8.3"
   },
   "prisma": {

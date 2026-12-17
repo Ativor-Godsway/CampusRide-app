@@ -75,6 +75,8 @@ const ROUTE_ACCESS: Record<string, Access> = {
   "POST /webhooks/paystack": "public",
   "POST /ussd/callback": "public",
   "GET /track/:token": "public",
+  "GET /wrapped/:token/card.png": "public",
+  "GET /w/:token": "public",
 
   "GET /zones": "signed-in",
   "GET /zones/routes": "signed-in",
@@ -85,6 +87,7 @@ const ROUTE_ACCESS: Record<string, Access> = {
 
   "GET /me": "self",
   "GET /me/launch-status": "self",
+  "GET /me/wrapped": "self",
   "GET /me/service-status": "self",
   "POST /me/service-notify": "self",
   "DELETE /me/service-notify": "self",
@@ -167,6 +170,8 @@ const ROUTE_ACCESS: Record<string, Access> = {
   "POST /admin/early-access": "admin",
   "POST /admin/early-access/all-riders": "admin",
   "PUT /admin/launch/push": "admin",
+  "GET /admin/wrapped": "admin",
+  "PUT /admin/wrapped": "admin",
   "GET /admin/service-hours": "admin",
   "PUT /admin/service-hours": "admin",
   "PUT /admin/service-hours/override": "admin",

@@ -1841,3 +1841,18 @@ model DriverDailyBonus {
   @@unique([driverUserId, day])
   @@index([day])
 }
+
+/// CampusRide Wrapped (2026-12-16, services/wrapped): the riders' "Founding
+/// Riders, Semester 1" story. One row, id "wrapped"; no row = off. Off: GET
+/// /me/wrapped answers { enabled: false } and the rider app shows nothing.
+/// The period runs from WRAPPED_PERIOD_START (@rida/shared) to `periodEnd`
+/// (null: up to now). `title` follows "CampusRide Wrapped · ".
+model WrappedSetting {
+  id        String    @id @default("wrapped")
+  enabled   Boolean   @default(false)
+  periodEnd DateTime?
+  title     String    @default("Semester 1") @db.VarChar(40)
+  updatedAt DateTime  @updatedAt
+  /// User.id of the admin who last changed it.
+  updatedBy String?
+}

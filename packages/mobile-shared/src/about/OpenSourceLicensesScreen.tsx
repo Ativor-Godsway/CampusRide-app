@@ -8,6 +8,12 @@ const NOTICES: { name: string; licence: string; by: string }[] = [
     licence: "SIL Open Font License 1.1",
     by: "The Figtree Project Authors",
   },
+  {
+    // The rider app's CampusRide Wrapped (assets/fonts/BricolageGrotesque-OFL.txt).
+    name: "Bricolage Grotesque (typeface, Wrapped)",
+    licence: "SIL Open Font License 1.1",
+    by: "The Bricolage Grotesque Project Authors",
+  },
   { name: "React", licence: "MIT", by: "Meta Platforms, Inc." },
   { name: "React Native", licence: "MIT", by: "Meta Platforms, Inc." },
   { name: "Expo and Expo Router", licence: "MIT", by: "650 Industries, Inc." },

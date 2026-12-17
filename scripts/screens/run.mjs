@@ -6,6 +6,7 @@
  *   npm run screens -- pr-03                 every scene, both apps
  *   npm run screens -- pr-03 --app driver    one app
  *   npm run screens -- pr-03 --only home,trip
+ *   npm run screens -- pr-03 --only "wrapped-*"   (a trailing * matches the start of a name)
  *   npm run screens -- pr-03 --out ~/somewhere
  *   npm run screens -- pr-03 --device se     another phone size (see DEVICES)
  *   npm run screens -- web --map-art         draw the real Legon roads instead of a grey box
@@ -199,7 +200,8 @@ async function capture(browser, app, dir) {
 
   const results = [];
   for (const scene of scenes) {
-    if (only && !only.includes(scene.name)) continue;
+    // "wrapped-*" matches every scene whose name starts with "wrapped-".
+    if (only && !only.some((o) => (o.endsWith("*") ? scene.name.startsWith(o.slice(0, -1)) : o === scene.name))) continue;
     // A page can die when the machine is busy ("detached Frame"): try once more.
     try {
       results.push(await captureScene(browser, app, index, scene));

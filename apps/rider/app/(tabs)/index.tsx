@@ -56,6 +56,8 @@ import { useActiveRideStatus } from "../../lib/activeRideStatus";
 import { chooseRideParams, usePlaces, useResolvePickup } from "../../lib/chooseRide";
 import { useHomeLocation } from "../../lib/homeLocation";
 import { useScheduleIntro, type IntroClose } from "../../lib/scheduleIntro";
+import { useMyWrapped } from "../../lib/wrapped";
+import { WrappedEntryCard } from "../../components/wrapped/WrappedEntryCard";
 import { ScheduleIntroSheet } from "../../components/schedule/ScheduleIntroSheet";
 import { ScheduledRideSheet, UpcomingRideCard } from "../../components/schedule/UpcomingRideCard";
 import { ScheduleAheadCard } from "../../components/schedule/ScheduleAheadCard";
@@ -117,6 +119,8 @@ export default function HomeTab() {
   // The scheduled ride's details sheet (a tap on its card).
   const [bookingOpen, setBookingOpen] = useState(false);
   const closeBooking = useCallback(() => setBookingOpen(false), []);
+  // CampusRide Wrapped, while an admin has it on and this rider has a story.
+  const { wrapped } = useMyWrapped();
   const intro = useScheduleIntro(activeRide === undefined ? undefined : activeRide === null ? scheduled.data?.intro.show : false);
 
   // Own cache key: the Rides tab caches history pages, a different shape.
@@ -231,6 +235,8 @@ export default function HomeTab() {
             <UpcomingRideCard booking={booking} onPress={() => setBookingOpen(true)} />
           </FadeIn>
         ) : null}
+
+        {wrapped && !activeRide ? <WrappedEntryCard title={wrapped.title} onPress={() => router.push("/wrapped")} /> : null}
 
         {launch.kind === "countdown" ? (
           <LaunchCountdownCard launchAt={launch.launchAt} parts={launch.parts} />

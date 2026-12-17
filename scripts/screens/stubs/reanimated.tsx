@@ -51,6 +51,7 @@ export function interpolate(x: number, input: number[], output: number[]) {
   const t = i1 === i0 ? 0 : Math.min(1, Math.max(0, (x - i0) / (i1 - i0)));
   return o0 + (o1 - o0) * t;
 }
+export const ReduceMotion = { System: "system", Always: "always", Never: "never" };
 export const Extrapolation = { CLAMP: "clamp", EXTEND: "extend", IDENTITY: "identity" };
 
 const Animated = {

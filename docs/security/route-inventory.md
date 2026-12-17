@@ -61,6 +61,8 @@ Last reviewed: 2026-10-16 (pre-launch hardening, Stages 1–5).
 | `POST /webhooks/paystack` | No | — | Paystack's payment events. The credential is the `x-paystack-signature` header: HMAC-SHA512 of the raw body with `PAYSTACK_SECRET_KEY`, compared in constant time; anything else gets 401. Even then nothing is trusted from the body but the reference: a payment is credited only after Paystack's verify endpoint confirms it (amount, GHS, reference), once per reference. | IP backstop |
 | `POST /ussd/callback` | No | — | **Not registered in production** (`ENABLE_USSD` is off). Has no authentication of its own; must not be switched on until Moolre's gateway IPs or a secret are checked. | per subscriber: 30 / min; IP backstop |
 | `GET /track/:token` | No | — | The 32-character random token is the credential. Shows one rider's own SOS trip: their name and stops (place names only), driver name, vehicle and plate, status. Never coordinates, fares, the driver's number or other riders. Works while the ride is going on and for `TRACKING_LINK_TTL_HOURS` (default 24) after it ends, then answers 410. | per link: 120 / 15 min (the page refreshes every 15 s); IP backstop |
+| `GET /wrapped/:token/card.png` | No | — | The token (`<userId>.<HMAC under JWT_SECRET>`) is the credential; it can't be guessed or forged. The rider's Wrapped share card (PNG): rider type, time type, ride count, top destination, top-100 place, first name. Never money, pickups, home, phone, surname or other riders. 404 while Wrapped is off. | per link: 300 / 15 min; IP backstop |
+| `GET /w/:token` | No | — | Same token. A page showing that card, with the card as its link preview (Open Graph), for Android sharing. `noindex`. | per link: 300 / 15 min (shared with the card); IP backstop |
 
 ## Any signed-in account
 
@@ -87,6 +89,7 @@ always the one in the token.
 | `POST /me/service-notify` | Yes | RIDER | "Notify me when you open": puts the caller's own account on the list for one "We're open!" push at the next opening. Refused (409) while riders can book. | account default |
 | `DELETE /me/service-notify` | Yes | any | Takes the caller's own account off that list. | account default |
 | `GET /me/launch-status` | Yes | any | As `GET /launch-status`, plus `canRide`: whether this account may book now (review demo, admin and early-access accounts can during the countdown). Own account only. | account default |
+| `GET /me/wrapped` | Yes | RIDER | Own Wrapped story (own requests, trips, places, own rank and rider number only) and own share links; `{ enabled: false }` while Wrapped is off. Cached 1 h per rider. | account default |
 | `PATCH /me` | Yes | any | Own name and emergency contact only. Any other field sent (role, phone, ids) is ignored. | 20 / hour; account default |
 | `POST /me/terms` | Yes | any | Own account only: records "I'm 18 or older and I agree to the Terms and Privacy Policy" (time and terms version) for an account from before sign-up asked. | 20 / hour; account default |
 | `POST /me/deletion-code` | Yes | any | Texts a confirmation code to the account's **own** phone (never a number from the request); answers with it masked. Refused while a ride is active, before any text is sent. | 5 / hour; the login-code limits for that number; account default |
@@ -197,6 +200,8 @@ See [admin-and-secrets.md](admin-and-secrets.md).
 | `PUT /admin/service-hours` | Yes | ADMIN | Saves the weekly schedule, closed message and "block when no drivers are online". Audit-logged (`service_hours.update`, before and after). | account default |
 | `PUT /admin/service-hours/override` | Yes | ADMIN | Open now / Close now (until the next scheduled change) or back to the schedule. Audit-logged (`service_hours.override`). | account default |
 | `PUT /admin/launch/push` | Yes | ADMIN | Switches the one-time launch push ("CampusRide is live!") on or off. Refused once CampusRide is already Live or the push has gone out. Audit-logged (`launch.push.enable` / `launch.push.disable`). | account default |
+| `GET /admin/wrapped` | Yes | ADMIN | The Wrapped setting: on/off, period end, title, who last changed it. | account default |
+| `PUT /admin/wrapped` | Yes | ADMIN | Sets the Wrapped setting. Audit-logged (`wrapped.settings`, before and after). | account default |
 | `GET /admin/notifications` | Yes | ADMIN | The notification send history (text, audience, counts; one number only masked) and this hour's use of the caps. | account default |
 | `GET /admin/notifications/audience` | Yes | ADMIN | How many app installs a send would reach now; for one number, whose account it is (name, role, masked number). | account default |
 | `POST /admin/notifications` | Yes | ADMIN | Sends a notification to all riders, all drivers, everyone, or one number's account; delivered in the background. Audit-logged (`notification.send`, with the text). | account default; plus 5 sends to "all" audiences per hour and 10 single-number/test sends per hour, for all admins together, counted from the history |

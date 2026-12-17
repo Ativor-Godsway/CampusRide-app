@@ -12,6 +12,7 @@ import {
   getSettingsChanges,
   getSystem,
   getWaitFeeSettings,
+  getWrappedSettings,
   priceSettingsOf,
   renameAdmin,
   ApiError,
@@ -36,6 +37,7 @@ import { CommissionRulesCard } from "../screens/CommissionRulesCard";
 import { RideRequestsCard } from "../screens/RideRequestsCard";
 import { WaitFeeCard } from "../screens/WaitFeeCard";
 import { ScheduleSettingsCard } from "../screens/ScheduleSettingsCard";
+import { WrappedCard } from "../screens/WrappedCard";
 import { PricesCard } from "../screens/PricesCard";
 import { FarPricingCard } from "../screens/FarPricingCard";
 import { PasskeysCard } from "../screens/PasskeysCard";
@@ -46,7 +48,7 @@ import { ServiceHoursCard, todayHoursLine, weekLine } from "../screens/ServiceHo
 import { InvestorSwitch, Page, Section } from "../shell/Page";
 import { CommissionTermsCard, ratePercent } from "./Money";
 
-type SectionId = "service-hours" | "dispatch" | "pricing" | "scheduled" | "commission" | "notifications" | "display" | "admins" | "portal-users" | "finance-alerts";
+type SectionId = "service-hours" | "dispatch" | "pricing" | "scheduled" | "commission" | "notifications" | "wrapped" | "display" | "admins" | "portal-users" | "finance-alerts";
 
 interface SectionDef {
   id: SectionId;
@@ -64,6 +66,7 @@ export const SETTINGS_SECTIONS: SectionDef[] = [
   { id: "scheduled", key: "scheduled", title: "Scheduled rides", help: "Booking a Shared ride ahead: slots, when cars go to drivers, reminders and late cancels." },
   { id: "commission", key: "commission", title: "Commission", help: "CampusRide's share of each completed fare, the waiver, and when a driver who owes too much is stopped." },
   { id: "notifications", key: "notifications", title: "Notifications & launch", help: "Launch mode and early access, and the one-time launch push." },
+  { id: "wrapped", key: "wrapped", title: "Wrapped", help: "CampusRide Wrapped in the rider app: each rider's ride story and share card. On or off, the period it counts, the title." },
   { id: "display", key: null, title: "Display", help: "How this site shows things on your screen." },
   { id: "admins", key: "admins", title: "Admin users", help: "Who can sign in to this site, their names, passkeys and recent sign-ins." },
   { id: "portal-users", key: null, title: "Portal users", help: "The finance person and the investor: their phone numbers, passwords, and turning them off." },
@@ -183,6 +186,14 @@ function SectionSummary({ id, version }: { id: SectionId; version: number }) {
         ["Push notifications", <Link key="n" to="/notifications">Send one on Notifications</Link>],
       ];
     },
+    wrapped: async () => {
+      const w = (await getWrappedSettings(token)).settings;
+      return [
+        ["In the rider app", w.enabled ? "On" : "Off"],
+        ["Title", `CampusRide Wrapped · ${w.title}`],
+        ["Counts", `From 22 November 17:20 GMT to ${w.periodEnd ? dayAndTime(w.periodEnd) : "now"}`],
+      ];
+    },
     display: async () => [],
     admins: async () => [],
     "portal-users": async () => [],
@@ -221,6 +232,8 @@ function SectionEditor({ id }: { id: SectionId }) {
       );
     case "notifications":
       return <SettingsScreen />;
+    case "wrapped":
+      return <WrappedCard />;
     default:
       return null;
   }

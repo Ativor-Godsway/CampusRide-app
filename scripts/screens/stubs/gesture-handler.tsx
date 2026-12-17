@@ -4,7 +4,7 @@
  * clicking inside its GestureDetector runs it. That's how a scene "slides"
  * a SlideToConfirm (it confirms on a long-press too): press its label.
  */
-import type { ReactNode } from "react";
+import { cloneElement, isValidElement, type ReactNode } from "react";
 import { View } from "react-native";
 
 export const GestureHandlerRootView = View;
@@ -63,5 +63,8 @@ export const GestureDetector = ({
   const longPress = longPressOf(gesture);
   if (!longPress) return <>{children}</>;
   const props = { onClick: () => longPress.handlers.onStart?.() } as object;
+  // On the child itself when there is one: a wrapper View would have no size
+  // of its own and squash a full-screen child (Wrapped's story player).
+  if (isValidElement(children)) return cloneElement(children, props);
   return <View {...props}>{children}</View>;
 };

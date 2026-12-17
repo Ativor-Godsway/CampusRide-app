@@ -276,6 +276,11 @@ export const config = {
     /** GET /track/:token, per link. The page refreshes itself every 15 s. */
     trackPerLinkPer15Min: positive("RATE_LIMIT_TRACK_15M", 120),
     /**
+     * GET /w/:token and its card image, per link. A shared link is opened by
+     * friends and by chat apps' preview fetchers; drawing a card costs ~150 ms.
+     */
+    wrappedPerLinkPer15Min: positive("RATE_LIMIT_WRAPPED_15M", 300),
+    /**
      * SOS is never refused. A repeat press on the same ride within this many
      * minutes doesn't text the same people again (SMS costs money); the
      * first always goes out.

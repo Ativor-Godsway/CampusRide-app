@@ -36,6 +36,7 @@ import { registerAdminBonusRoutes } from "./adminBonus";
 import { registerAdminRideCancelRoutes } from "./adminRideCancel";
 import { registerDriverBalanceRoutes } from "./driverBalance";
 import { registerScheduledRoutes } from "./scheduled";
+import { registerWrappedRoutes } from "./wrapped";
 import { registerPortalRoutes } from "./portal";
 import { registerFinanceRoutes, type FinanceRouteDeps } from "./finance";
 import { registerInvestorRoutes } from "./investor";
@@ -126,6 +127,8 @@ export function registerAllRoutes(
   registerAdminRideCancelRoutes(app, prisma);
   // Scheduled Shared rides: rider, driver and admin (services/scheduled).
   registerScheduledRoutes(app, prisma);
+  // CampusRide Wrapped: the rider's own story, its public share card, and the admin setting.
+  registerWrappedRoutes(app, prisma);
   // Finance and investor portals: portal sign-in and users, the finance
   // books, the investor's feed and analytics, and the activity log.
   registerPortalRoutes(app, prisma);

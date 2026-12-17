@@ -88,6 +88,15 @@ export async function buildBundle({ app, root, cache, outDir }) {
           return { path: path.join(root, "packages/mobile-shared/src/index.ts") };
         return undefined;
       });
+      // Wrapped's art (512 px webp from scripts/wrapped/assets.py).
+      b.onLoad({ filter: /\.webp$/ }, (a) => {
+        const name = `${path.basename(a.path, ".webp")}-${Buffer.from(a.path).toString("base64url").slice(-10)}.webp`;
+        copyFileSync(a.path, path.join(outDir, "assets", name));
+        return {
+          contents: `module.exports = ${JSON.stringify({ uri: `assets/${name}`, width: 512, height: 512 })};`,
+          loader: "js",
+        };
+      });
       // Images: { uri, width, height }, which react-native-web's Image takes.
       b.onLoad({ filter: /\.png$/ }, (a) => {
         const name = `${path.basename(a.path, ".png")}-${Buffer.from(a.path).toString("base64url").slice(-10)}.png`;
@@ -145,6 +154,10 @@ export async function buildBundle({ app, root, cache, outDir }) {
     copyFileSync(file, path.join(fontDir, path.basename(file)));
     faces.push(`@font-face{font-family:Figtree_${w};src:url(fonts/${path.basename(file)})}`);
   }
+  // Wrapped's display face, by the family name the rider app loads it as.
+  const bricolage = path.join(root, "packages/mobile-shared/assets/fonts/BricolageGrotesque_800ExtraBold.ttf");
+  copyFileSync(bricolage, path.join(fontDir, path.basename(bricolage)));
+  faces.push(`@font-face{font-family:BricolageGrotesque_800ExtraBold;src:url(fonts/${path.basename(bricolage)})}`);
   const ionicons = rootReq.resolve(
     "@expo/vector-icons/build/vendor/react-native-vector-icons/Fonts/Ionicons.ttf",
   );

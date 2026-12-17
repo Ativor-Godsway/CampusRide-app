@@ -79,3 +79,5 @@ export * from "./rides/seats";
 export * from "./rides/scheduled";
 export * from "./rides/movingCar";
 export * from "./rides/nextTrip";
+export * from "./wrapped/wrapped";
+export * from "./wrapped/slides";

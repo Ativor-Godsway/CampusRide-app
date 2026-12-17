@@ -221,6 +221,13 @@ function buildRules(c: typeof config.rateLimit) {
       c.trackPerLinkPer15Min,
       15 * MINUTE,
     ),
+    wrappedLink: rule(
+      "wrapped.link",
+      "Wrapped share card and page views, 15 minutes",
+      "link",
+      c.wrappedPerLinkPer15Min,
+      15 * MINUTE,
+    ),
     // Never multiplied either: it decides whether an SOS texts people again.
     sosRepeatSms: {
       name: "sos.sms",

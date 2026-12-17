@@ -1755,7 +1755,14 @@ export const recordTopUp = (token: string, input: { driverId: string; amountPese
 export const removeTopUp = (token: string, id: string, reason: string) =>
   post<{ topUp: { id: string } }>(token, `/admin/payouts/${encodeURIComponent(id)}/remove`, { reason });
 
-export type SettingsSectionKey = "serviceHours" | "dispatch" | "pricing" | "scheduled" | "commission" | "notifications" | "admins";
+export type SettingsSectionKey = "serviceHours" | "dispatch" | "pricing" | "scheduled" | "commission" | "notifications" | "wrapped" | "admins";
+
+// ── CampusRide Wrapped (2026-12-16) ─────────────────────────────────────────
+
+export const getWrappedSettings = (token: string) =>
+  get<{ settings: import("@rida/shared").WrappedSettingsView }>(token, "/admin/wrapped");
+export const saveWrappedSettings = (token: string, values: { enabled: boolean; periodEnd: string | null; title: string }) =>
+  request<{ settings: import("@rida/shared").WrappedSettingsView }>("/admin/wrapped", { method: "PUT", body: JSON.stringify(values) }, token);
 
 export const getSettingsChanges = (token: string) =>
   get<{ sections: Partial<Record<SettingsSectionKey, { at: string; action: string; by: string } | null>> }>(token, "/admin/settings/changes");
